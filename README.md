@@ -154,7 +154,13 @@ The replacement uses the currently available pre-holdout discovery rows, a new
 epoch identifier and independent cursor. It inherits the earliest previously sealed
 holdout boundary: no former holdout bars are admitted to research. Subsequent calls
 without `--epoch` resolve the latest explicitly activated epoch. Historical counts
-remain cumulative; the dashboard's candidate rows are filtered to the active epoch.
+remain cumulative; the dashboard's candidate rows are filtered to the displayed epoch.
+
+An explicit replay of a superseded epoch does not reactivate it. State separates
+`displayed_epoch_id` and `displayed_epoch_role` (`active` or `historical`) from
+`active_epoch_id`, the registry's authoritative selection for the next default
+cycle. Dataset spans and candidate rows describe the displayed epoch; the dashboard
+labels historical replay and identifies the default continuation epoch separately.
 
 ```text
 OHLCV data

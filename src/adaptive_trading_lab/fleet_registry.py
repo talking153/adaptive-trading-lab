@@ -99,6 +99,15 @@ class FleetRegistry:
             "AND l.event_id=(SELECT MAX(event_id) FROM dataset_epoch_events WHERE epoch_id=e.epoch_id)"
         )]
 
+    def active_epoch_id(self) -> str | None:
+        """Authoritative epoch selected for the next default cycle."""
+        row = self.connection.execute(
+            "SELECT epoch_id FROM dataset_epoch_events WHERE status='active' AND event_id IN "
+            "(SELECT MAX(event_id) FROM dataset_epoch_events GROUP BY epoch_id) "
+            "ORDER BY event_id DESC LIMIT 1"
+        ).fetchone()
+        return row[0] if row else None
+
     def has_evaluation(self, bot_id: str, epoch_id: str, sha256: str, protocol: dict) -> bool:
         return self.connection.execute(
             "SELECT 1 FROM evaluations WHERE bot_id=? AND epoch_id=? AND discovery_sha256=? AND protocol_json=?",

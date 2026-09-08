@@ -57,15 +57,20 @@ def test_dashboard_loads_fleet_alongside_legacy_and_keeps_execution_locked(tmp_p
 
     (tmp_path / "continuous.json").write_text('{"strategy_market_evaluations":100000}', encoding="utf-8")
     fleet = {"schema_version": 1, "counts": {"unique_bots": 12, "bot_market_evaluations": 24},
-             "dataset": {"holdout_sealed": True, "epoch_id": "discovery-v2"},
+             "dataset": {"holdout_sealed": True, "epoch_id": "discovery-v1"},
              "epoch_evaluations": 12,
-             "epochs": [{"epoch_id": "discovery-v1", "status": "legacy_unrecoverable"},
+             "active_epoch_id": "discovery-v2", "displayed_epoch_id": "discovery-v1",
+             "displayed_epoch_role": "historical",
+             "epochs": [{"epoch_id": "discovery-v1", "status": "superseded"},
                         {"epoch_id": "discovery-v2", "status": "active"}],
-             "top_screened": [{"validation_reason": "not_validated", "epoch_id": "discovery-v2"}]}
+             "top_screened": [{"validation_reason": "not_validated", "epoch_id": "discovery-v1"}]}
     (tmp_path / "fleet.json").write_text(json.dumps(fleet), encoding="utf-8")
     payload = build_dashboard_payload(tmp_path / "continuous.json", probe=lambda config: GatewayProbe(False, False, config.host, config.port))
     assert payload["fleet"] == fleet
     assert 'id="fleet-epochs"' in _DASHBOARD_HTML
+    assert "fleet.active_epoch_id" in _DASHBOARD_HTML
+    assert "fleet.displayed_epoch_role === 'historical'" in _DASHBOARD_HTML
+    assert "שחזור תקופה היסטורית" in _DASHBOARD_HTML
     assert payload["research"]["strategy_market_evaluations"] == 100000
     assert payload["validation_status"] == "no_validated_strategy"
     assert payload["execution"]["paper"] == "locked"

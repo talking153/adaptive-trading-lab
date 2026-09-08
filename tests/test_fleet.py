@@ -193,3 +193,28 @@ def test_explicit_migration_preserves_legacy_and_reevaluates_existing_bots(setup
     with sqlite3.connect(settings["registry_path"]) as db:
         assert db.execute("SELECT COUNT(*) FROM evaluations WHERE epoch_id='discovery-v1'").fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM dataset_epochs").fetchone()[0] == 2
+
+
+def test_historical_replay_discloses_displayed_epoch_without_reactivation(setup_fleet):
+    from adaptive_trading_lab.fleet_registry import FleetRegistry
+    inputs, settings = setup_fleet
+    fleet.run_fleet_cycle(inputs, epoch_id="old", batch_size=2, through_cursor=2, **settings)
+    newer = fleet.run_fleet_cycle(inputs, epoch_id="new", migrate_from="old", batch_size=2, through_cursor=2, **settings)
+    historical = fleet.run_fleet_cycle(inputs, epoch_id="old", through_cursor=2, **settings)
+    assert historical["dataset"]["epoch_id"] == historical["displayed_epoch_id"] == "old"
+    assert historical["displayed_epoch_role"] == "historical"
+    assert historical["active_epoch_id"] == "new"
+    assert historical["counts"] == newer["counts"]
+    assert {row["epoch_id"]: row["status"] for row in historical["epochs"]} == {"old": "superseded", "new": "active"}
+    published = json.loads(settings["state_path"].read_text())
+    assert published["displayed_epoch_role"] == "historical"
+    assert published["active_epoch_id"] == "new"
+    registry = FleetRegistry(settings["registry_path"])
+    try:
+        assert registry.active_epoch_id() == "new"
+    finally:
+        registry.close()
+    default = fleet.run_fleet_cycle(inputs, through_cursor=2, **settings)
+    assert default["dataset"]["epoch_id"] == default["displayed_epoch_id"] == default["active_epoch_id"] == "new"
+    assert default["displayed_epoch_role"] == "active"
+    assert default["counts"] == historical["counts"]

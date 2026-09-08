@@ -143,7 +143,10 @@ def _epoch(registry: FleetRegistry, frames: dict[str, pd.DataFrame],
     for market, artifact in artifacts.items():
         db.execute("INSERT OR IGNORE INTO dataset_artifacts VALUES (?,?,?,?,?,?)",
                    (epoch_id, market, "discovery", artifact["sha256"], artifact["path"], utc_now()))
-    registry.epoch_event(epoch_id, "active", "frozen_discovery_artifacts_verified")
+    # Artifact verification is not an activation request. Historical replay must
+    # preserve the epoch's existing superseded/legacy lifecycle.
+    if not db.execute("SELECT 1 FROM dataset_epoch_events WHERE epoch_id=?", (epoch_id,)).fetchone():
+        registry.epoch_event(epoch_id, "active", "frozen_discovery_artifacts_verified")
     for market, frozen in metadata["markets"].items():
         for kind, snapshot in {**frozen, "available": current[market]}.items():
             db.execute("INSERT OR IGNORE INTO dataset_snapshots VALUES (?,?,?,?,?,?)",
@@ -201,9 +204,7 @@ def run_fleet_cycle(
         if migrate_from and (not epoch_id or migrate_from == epoch_id):
             raise ValueError("Migration requires an explicit, different target epoch")
         if epoch_id is None:
-            active = db.execute("SELECT epoch_id FROM dataset_epoch_events WHERE status='active' AND event_id IN "
-                                "(SELECT MAX(event_id) FROM dataset_epoch_events GROUP BY epoch_id) ORDER BY event_id DESC LIMIT 1").fetchone()
-            epoch_id = active[0] if active else "discovery-v1"
+            epoch_id = registry.active_epoch_id() or "discovery-v1"
         if migrate_from:
             if not db.execute("SELECT 1 FROM dataset_epochs WHERE epoch_id=?", (migrate_from,)).fetchone():
                 raise ValueError("Migration source epoch does not exist")
@@ -255,12 +256,15 @@ def run_fleet_cycle(
                 registry.event(bot.bot_id, "screened" if passed else "rejected",
                                f"{epoch_id}:{fingerprint(protocol)}:" + ("not_validated" if passed else "discovery_filter_failed_not_validated"))
         db.execute("INSERT OR IGNORE INTO generation_cursor VALUES (?,?,?)", (generator_id, end, utc_now()))
+        active_epoch_id = registry.active_epoch_id()
         state = {
             "schema_version": 1, "completed_at": utc_now(), "status": "no_validated_strategy",
             "validation_reason": "Per-bot out-of-sample validation is not implemented",
             "counts": registry.counts(), "generator": {**generator, "generator_id": generator_id, "cursor": end, "exhausted": end == capacity},
             "cycle": {"start_cursor": start, "end_cursor": end, "attempts": end - start},
             "dataset": dataset, "epochs": registry.epochs(), "top_screened": registry.top_screened(epoch_id=epoch_id),
+            "active_epoch_id": active_epoch_id, "displayed_epoch_id": epoch_id,
+            "displayed_epoch_role": "active" if epoch_id == active_epoch_id else "historical",
             "epoch_evaluations": db.execute("SELECT COUNT(*) FROM evaluations WHERE epoch_id=?", (epoch_id,)).fetchone()[0],
             "max_holding_minutes": 1_380, "paper": "locked", "live": "disabled",
         }

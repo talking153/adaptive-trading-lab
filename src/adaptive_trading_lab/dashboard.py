@@ -391,7 +391,9 @@ _DASHBOARD_HTML = r'''<!doctype html>
       const counts = fleet.counts || {};
       const lifecycle = counts.lifecycle || {};
       const generator = fleet.generator || {};
-      $('fleet-epochs').textContent = `תקופת המחקר הפעילה: ${(fleet.dataset || {}).epoch_id || 'טרם נוצרה'} · הערכות בתקופה: ${fmt.format(fleet.epoch_evaluations || 0)} · היסטוריית תקופות: ${(fleet.epochs || []).map(row => `${row.epoch_id}: ${row.status}`).join(' · ')}. הספירות הכוללות כוללות גם היסטוריה; מועמדי הטבלה שייכים לתקופה הפעילה.`;
+      const displayedEpoch = fleet.displayed_epoch_id || (fleet.dataset || {}).epoch_id || 'טרם נוצרה';
+      const displayedRole = fleet.displayed_epoch_role === 'historical' ? 'שחזור תקופה היסטורית' : fleet.displayed_epoch_role === 'active' ? 'התקופה הפעילה' : 'מצב התקופה לא ידוע';
+      $('fleet-epochs').textContent = `התקופה שהמחזור הבא ימשיך כברירת מחדל: ${fleet.active_epoch_id || 'לא ידועה'} · תקופה מוצגת: ${displayedEpoch} (${displayedRole}) · הערכות בתקופה המוצגת: ${fmt.format(fleet.epoch_evaluations || 0)} · היסטוריית תקופות: ${(fleet.epochs || []).map(row => `${row.epoch_id}: ${row.status}`).join(' · ')}. הספירות הכוללות כוללות גם היסטוריה; מועמדי הטבלה שייכים לתקופה המוצגת.`;
       $('fleet-counts').textContent = payload.fleet_error || `בוטים ייחודיים: ${fmt.format(counts.unique_bots || 0)} · הערכות בוט־שוק בפועל: ${fmt.format(counts.bot_market_evaluations || 0)} · ניסיונות יצירה: ${fmt.format(counts.generation_attempts || 0)} · כפילויות שדולגו: ${fmt.format(counts.duplicate_skips || 0)}`;
       $('fleet-lifecycle').textContent = `נוצרו וממתינים: ${lifecycle.generated || 0} · עברו סינון: ${lifecycle.screened || 0} · נדחו בסינון: ${lifecycle.rejected || 0} · מאומתים: 0 · Shadow: 0 · Champion: 0`;
       $('fleet-cursor').textContent = `מיקום במרחב החיפוש: ${fmt.format(generator.cursor || 0)} / ${fmt.format(generator.capacity || 0)} · ${generator.exhausted ? 'המרחב מוצה' : 'ממתין למחזור הבא'} · עדכון: ${timeLabel(fleet.completed_at)}`;
