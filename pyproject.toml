@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adaptive-trading-lab"
+version = "0.1.0"
+description = "Deterministic research engine for generating and screening crypto trading strategies."
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "numba>=0.61,<0.63",
+  "numpy>=1.26,<3",
+  "pandas>=2.2,<3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0,<9"]
+
+[project.scripts]
+adaptive-lab = "adaptive_trading_lab.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

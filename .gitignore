@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+data/raw/*
+!data/raw/.gitkeep
+reports/*
+!reports/.gitkeep
+logs/
+state/
+.foreman/

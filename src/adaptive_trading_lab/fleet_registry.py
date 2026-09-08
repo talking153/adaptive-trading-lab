@@ -1,0 +1,169 @@
+"""Append-only SQLite history, with transactions owned by the fleet cycle."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .fleet_models import FleetBot, LIFECYCLES, canonical_json
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class FleetRegistry:
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.connection = sqlite3.connect(path, timeout=60, isolation_level=None)
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA foreign_keys=ON")
+        self.connection.execute("PRAGMA journal_mode=WAL")
+        self.connection.executescript("""
+            CREATE TABLE IF NOT EXISTS bots (
+                bot_id TEXT PRIMARY KEY, identity_json TEXT NOT NULL,
+                spec_json TEXT NOT NULL, market TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS dataset_epochs (
+                epoch_id TEXT PRIMARY KEY, metadata_json TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS dataset_snapshots (
+                epoch_id TEXT NOT NULL REFERENCES dataset_epochs,
+                market TEXT NOT NULL, kind TEXT NOT NULL, sha256 TEXT NOT NULL,
+                metadata_json TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(epoch_id, market, kind, sha256)
+            );
+            CREATE TABLE IF NOT EXISTS dataset_artifacts (
+                epoch_id TEXT NOT NULL REFERENCES dataset_epochs, market TEXT NOT NULL,
+                kind TEXT NOT NULL, sha256 TEXT NOT NULL, path TEXT NOT NULL,
+                created_at TEXT NOT NULL, PRIMARY KEY(epoch_id,market,kind)
+            );
+            CREATE TABLE IF NOT EXISTS dataset_epoch_events (
+                event_id INTEGER PRIMARY KEY, epoch_id TEXT NOT NULL REFERENCES dataset_epochs,
+                status TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL,
+                UNIQUE(epoch_id,status,reason)
+            );
+            CREATE TABLE IF NOT EXISTS generators (
+                generator_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS generation_cursor (
+                generator_id TEXT NOT NULL REFERENCES generators,
+                position INTEGER NOT NULL CHECK(position >= 0), created_at TEXT NOT NULL,
+                PRIMARY KEY(generator_id, position)
+            );
+            CREATE TABLE IF NOT EXISTS generation_attempts (
+                generator_id TEXT NOT NULL REFERENCES generators,
+                position INTEGER NOT NULL, candidate_index INTEGER NOT NULL,
+                bot_id TEXT NOT NULL REFERENCES bots, duplicate_skip INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY(generator_id, position), UNIQUE(generator_id, candidate_index)
+            );
+            CREATE TABLE IF NOT EXISTS evaluations (
+                evaluation_id INTEGER PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots,
+                epoch_id TEXT NOT NULL REFERENCES dataset_epochs, discovery_sha256 TEXT NOT NULL,
+                protocol_json TEXT NOT NULL, result_json TEXT NOT NULL, created_at TEXT NOT NULL,
+                UNIQUE(bot_id, epoch_id, discovery_sha256, protocol_json)
+            );
+            CREATE TABLE IF NOT EXISTS lifecycle_events (
+                event_id INTEGER PRIMARY KEY, bot_id TEXT NOT NULL REFERENCES bots,
+                status TEXT NOT NULL CHECK(status IN ('generated','screened','rejected')),
+                reason TEXT NOT NULL, created_at TEXT NOT NULL,
+                UNIQUE(bot_id, status, reason)
+            );
+        """)
+        for table in ("bots", "dataset_epochs", "dataset_snapshots", "generators",
+                      "generation_cursor", "generation_attempts", "evaluations", "lifecycle_events",
+                      "dataset_artifacts", "dataset_epoch_events"):
+            for operation in ("UPDATE", "DELETE"):
+                self.connection.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{operation} "
+                    f"BEFORE {operation} ON {table} BEGIN SELECT RAISE(ABORT, 'append-only history'); END"
+                )
+
+    def close(self) -> None:
+        self.connection.close()
+
+    def epoch_event(self, epoch_id: str, status: str, reason: str) -> None:
+        self.connection.execute(
+            "INSERT OR IGNORE INTO dataset_epoch_events(epoch_id,status,reason,created_at) VALUES (?,?,?,?)",
+            (epoch_id, status, reason, utc_now()),
+        )
+
+    def epochs(self) -> list[dict[str, Any]]:
+        return [dict(row) for row in self.connection.execute(
+            "SELECT e.epoch_id, COALESCE(l.status,'legacy_without_artifact') AS status, l.reason "
+            "FROM dataset_epochs e LEFT JOIN dataset_epoch_events l ON l.epoch_id=e.epoch_id "
+            "AND l.event_id=(SELECT MAX(event_id) FROM dataset_epoch_events WHERE epoch_id=e.epoch_id)"
+        )]
+
+    def has_evaluation(self, bot_id: str, epoch_id: str, sha256: str, protocol: dict) -> bool:
+        return self.connection.execute(
+            "SELECT 1 FROM evaluations WHERE bot_id=? AND epoch_id=? AND discovery_sha256=? AND protocol_json=?",
+            (bot_id, epoch_id, sha256, canonical_json(protocol)),
+        ).fetchone() is not None
+
+    def register_bot(self, bot: FleetBot) -> bool:
+        result = self.connection.execute(
+            "INSERT OR IGNORE INTO bots VALUES (?, ?, ?, ?, ?)",
+            (bot.bot_id, canonical_json(bot.identity), canonical_json(bot.strategy.to_dict()), bot.market, utc_now()),
+        )
+        if result.rowcount:
+            self.event(bot.bot_id, "generated", "new_immutable_identity")
+        return result.rowcount == 1
+
+    def event(self, bot_id: str, status: str, reason: str) -> None:
+        if status not in ("generated", "screened", "rejected"):
+            raise ValueError("Per-bot validation is not implemented; promotion is prohibited")
+        self.connection.execute(
+            "INSERT OR IGNORE INTO lifecycle_events(bot_id,status,reason,created_at) VALUES (?,?,?,?)",
+            (bot_id, status, reason, utc_now()),
+        )
+
+    def evaluate(self, bot_id: str, epoch_id: str, discovery_sha256: str,
+                 protocol: dict[str, Any], result: dict[str, Any]) -> bool:
+        cursor = self.connection.execute(
+            "INSERT OR IGNORE INTO evaluations(bot_id,epoch_id,discovery_sha256,protocol_json,result_json,created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (bot_id, epoch_id, discovery_sha256, canonical_json(protocol), canonical_json(result), utc_now()),
+        )
+        return cursor.rowcount == 1
+
+    def counts(self) -> dict[str, Any]:
+        counts = {}
+        for name, table in (("unique_bots", "bots"), ("generation_attempts", "generation_attempts"),
+                            ("bot_market_evaluations", "evaluations")):
+            counts[name] = self.connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        counts["duplicate_skips"] = self.connection.execute(
+            "SELECT COALESCE(SUM(duplicate_skip),0) FROM generation_attempts"
+        ).fetchone()[0]
+        lifecycle = dict.fromkeys(LIFECYCLES, 0)
+        for row in self.connection.execute(
+            "SELECT status, COUNT(*) AS n FROM lifecycle_events WHERE event_id IN "
+            "(SELECT MAX(event_id) FROM lifecycle_events GROUP BY bot_id) GROUP BY status"
+        ):
+            lifecycle[row["status"]] = row["n"]
+        counts["lifecycle"] = lifecycle
+        return counts
+
+    def top_screened(self, limit: int = 15, *, epoch_id: str | None = None) -> list[dict[str, Any]]:
+        rows = []
+        for row in self.connection.execute(
+            "SELECT e.*, b.spec_json, b.market, l.status FROM evaluations e JOIN bots b USING(bot_id) "
+            "JOIN lifecycle_events l ON l.bot_id=b.bot_id WHERE l.event_id="
+            "(SELECT MAX(event_id) FROM lifecycle_events WHERE bot_id=b.bot_id) "
+            "AND (? IS NULL OR e.epoch_id=?)", (epoch_id, epoch_id)
+        ):
+            result = json.loads(row["result_json"])
+            status = result.get("status", row["status"])
+            if status != "screened":
+                continue
+            rows.append({
+                "bot_id": row["bot_id"], "market": row["market"],
+                "name": json.loads(row["spec_json"])["name"], "status": status,
+                "validation_reason": "not_validated", "epoch_id": row["epoch_id"],
+                "discovery_sha256": row["discovery_sha256"], **result,
+            })
+        return sorted(rows, key=lambda row: (-row["screening_score"], row["bot_id"]))[:limit]
