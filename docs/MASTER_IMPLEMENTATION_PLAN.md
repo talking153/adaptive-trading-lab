@@ -479,10 +479,6 @@ every new dashboard view. Research-only; real execution disabled, paper locked.
 - The `STOPPED` label fix was verified by code review plus the existing
   synthetic `test_v2_budget_stop_resume_and_history` test, not by manually
   interrupting a real run mid-flight in the browser.
-- Compact-memory dead-region reporting (`known_dead_regions=[]`) is still
-  intentionally empty; making it non-trivial needs a scientific justification
-  this session did not attempt, per the milestone request's own caution
-  against overinterpreting small samples.
 - No OpenAI/paid director call was made or newly verified; none was
   authorized this session.
 - January–July 2026 diagnostic data remains explicitly exposed, not a clean
@@ -490,3 +486,43 @@ every new dashboard view. Research-only; real execution disabled, paper locked.
 - Zero robustness survivors across all runs to date, including the new one.
   This is a valid research result, not a defect, and no threshold was
   weakened to change it.
+
+## Addendum — 2026-09-16: `known_dead_regions` implemented
+
+The compact-memory "known dead regions" field (previously intentionally
+`[]`, see above) is now populated by `research_intelligence.dead_regions()`,
+called from `research_memory()`. It applies a conservative, predeclared,
+versioned policy (`DEAD_REGION_POLICY`, `"dead-region-policy-v1"`) over the
+**same bounded recent-history window** `research_memory()` already uses
+(`max_experiments`, default 12) — not the full unbounded history, to keep
+runtime bounded as the loop is used more over time and to avoid re-auditing
+ledgers (`diagnose_experiment`) on every orchestrator generation. A
+family is only flagged when, within that window:
+
+- at least 5 evaluated finalists exist for the family (`N >= 5`);
+- zero of them passed every robustness gate (`survivors == 0`);
+- at least 80% were classified `CATASTROPHIC_FAILURE` or
+  `MATERIAL_FAILURE` (not merely `NEAR_MISS` or `INSUFFICIENT_EVIDENCE`).
+
+Each flagged entry reports the family, sample counts, failure
+concentration, the most common failing gates, an observed parameter
+boundary (parameter-slot and entry-condition ranges, indicator kinds), a
+plain-language reason string, and the policy version — explicitly labeled
+as a descriptive convention, **not** a statistical proof that a family has
+no edge (the pre-existing `dead_region_warning` is unchanged and still
+returned alongside it).
+
+Verified: 3 new tests in `tests/test_research_intelligence.py`
+(`test_dead_regions_ignores_insufficient_sample_size`,
+`test_dead_regions_flags_five_or_more_with_full_severe_failure_deterministically`,
+`test_research_memory_dead_regions_deterministic_over_real_historical_runs`),
+full suite **120 passed**. Running `uv run adaptive-lab research
+intelligence --output state/intelligence.json --markdown
+reports/RECOMPUTED_RESEARCH_INTELLIGENCE.md` against the real database
+completed cleanly and, for real accumulated history, actually flagged one
+family: `donchian_breakout` — 12/12 evaluated finalists in the most recent
+12 completed experiments were `CATASTROPHIC_FAILURE`/`MATERIAL_FAILURE`,
+0 survivors. This is a genuine finding from real evidence, not a synthetic
+example. Confirmed the V2 compact-context 100KB bound still holds with
+this field populated: a freshly computed (non-cached) real context report
+was 61,395 bytes.

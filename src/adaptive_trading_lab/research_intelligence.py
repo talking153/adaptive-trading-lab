@@ -18,6 +18,12 @@ SEVERITY_POLICY = {"version": "diagnostic-severity-v1-not-acceptance",
     "near_return_shortfall": .01, "catastrophic_return": -.10,
     "near_fraction_shortfall": .05, "near_sample_relative_shortfall": .10,
     "interpretation": "Predeclared diagnostic labels, not calibrated probabilities. Insufficient evidence is orthogonal to arithmetic failure severity."}
+DEAD_REGION_POLICY = {"version": "dead-region-policy-v1",
+    "minimum_evaluated_finalists": 5, "maximum_survivors": 0,
+    "minimum_catastrophic_or_material_concentration": .8,
+    "interpretation": "A conservative descriptive convention computed over the same bounded recent-history "
+        "window as the rest of research_memory. NOT a statistical proof that a family has no edge, and not "
+        "itself a promotion/rejection policy; it only summarizes what has already been observed."}
 
 
 def rate(k, n):
@@ -177,8 +183,47 @@ def aggregate_group(rows):
         "too_few_training_trades":sum("low_trade_count" in r["training_reasons"] for r in rows)}
 
 
+def dead_regions(finalists_by_family, window_experiments):
+    """Conservative family-level dead-region detection over an already-loaded finalist pool.
+
+    Reuses finalist_diagnostics() classifications rather than re-auditing ledgers (diagnose_experiment),
+    since this runs on every research_memory() call, including once per orchestrator generation.
+    """
+    policy = DEAD_REGION_POLICY
+    regions = []
+    for family in sorted(finalists_by_family):
+        rows = finalists_by_family[family]
+        n = len(rows)
+        if n < policy["minimum_evaluated_finalists"]:
+            continue
+        survivors = sum(r["classification"] == "HISTORICAL_POLICY_PASS_NOT_DEPLOYABLE" for r in rows)
+        if survivors > policy["maximum_survivors"]:
+            continue
+        severe = sum(r["classification"] in ("CATASTROPHIC_FAILURE", "MATERIAL_FAILURE") for r in rows)
+        concentration = severe / n
+        if concentration < policy["minimum_catastrophic_or_material_concentration"]:
+            continue
+        gate_counts = Counter(gate for r in rows for gate in r["all_failing_gates"])
+        slots = [r["complexity"]["parameter_slots"] for r in rows]
+        entries = [r["complexity"]["entry_conditions"] for r in rows]
+        indicator_kinds = sorted({kind for r in rows for kind in r["complexity"]["indicator_kinds"]})
+        regions.append({"family": family, "evaluated_finalists": n, "survivors": survivors,
+            "catastrophic_or_material_failures": severe, "failure_concentration": round(concentration, 4),
+            "dominant_failing_gates": [gate for gate, _ in gate_counts.most_common(3)],
+            "parameter_boundary": {"parameter_slots_range": [min(slots), max(slots)],
+                                   "entry_conditions_range": [min(entries), max(entries)],
+                                   "indicator_kinds": indicator_kinds},
+            "reason": (f"{n} evaluated finalists in '{family}' across the {window_experiments} most recent "
+                       f"completed experiments; 0 passed every robustness gate; {severe}/{n} "
+                       f"({concentration:.0%}) were CATASTROPHIC_FAILURE or MATERIAL_FAILURE, not merely "
+                       "NEAR_MISS or INSUFFICIENT_EVIDENCE."),
+            "policy_version": policy["version"]})
+    return regions
+
+
 def research_memory(store, max_experiments=12):
     records=[]
+    finalists_by_family=defaultdict(list)
     for exp, doc in store.connection.execute("SELECT experiment_id,document FROM evidence WHERE kind='complete' ORDER BY rowid DESC LIMIT ?",(max_experiments,)):
         c=json.loads(doc)
         report=build_report(store,exp)
@@ -186,8 +231,13 @@ def research_memory(store, max_experiments=12):
                         "funnel":report["funnel"],"families":report["family_statistics"],
                         "failed_rules":{k:v["count"] for k,v in report["failure_reasons"].items() if v["stage"]=="robustness"},
                         "search_region":region(c["definition"]),"warnings":["Historical exposed evidence; not a clean final test"]})
+        for candidate in c["finalists"]:
+            diagnosis = finalist_diagnostics(candidate, c["definition"])
+            finalists_by_family[diagnosis["family"]].append(diagnosis)
     return {"version":"bounded-research-memory-v1","experiments":records,
-            "capacity":max_experiments,"ordering":"newest completed first", "known_dead_regions":[],
+            "capacity":max_experiments,"ordering":"newest completed first",
+            "known_dead_regions":dead_regions(finalists_by_family, max_experiments),
+            "dead_region_policy":DEAD_REGION_POLICY,
             "dead_region_warning":"Zero survivors in a finite selected sample does not establish that a region has no edge.",
             "scope_warning":"Different software/data/cost profiles are not pooled as comparable evidence"}
 

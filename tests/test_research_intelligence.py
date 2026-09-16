@@ -58,6 +58,63 @@ def test_combination_and_complexity_are_observed_not_fabricated(tmp_path,monkeyp
     finally: store.close()
 
 
+def _diagnostic_row(classification,gates=("cost_positive",),slots=6,entries=1,kinds=("ema",)):
+    return {"classification":classification,"all_failing_gates":list(gates),
+            "complexity":{"parameter_slots":slots,"entry_conditions":entries,"indicator_kinds":list(kinds)}}
+
+
+def test_dead_regions_ignores_insufficient_sample_size():
+    from adaptive_trading_lab.research_intelligence import dead_regions
+    # 4 catastrophic failures is below the N>=5 minimum, even at 100% failure rate.
+    finalists_by_family={"ema_rsi_trend":[_diagnostic_row("CATASTROPHIC_FAILURE") for _ in range(4)]}
+    assert dead_regions(finalists_by_family,12)==[]
+
+
+def test_dead_regions_flags_five_or_more_with_full_severe_failure_deterministically():
+    from adaptive_trading_lab.research_intelligence import dead_regions,DEAD_REGION_POLICY
+    finalists_by_family={"ema_rsi_trend":[_diagnostic_row("CATASTROPHIC_FAILURE") for _ in range(3)]
+                                          +[_diagnostic_row("MATERIAL_FAILURE") for _ in range(2)]}
+    regions=dead_regions(finalists_by_family,12)
+    assert len(regions)==1
+    region=regions[0]
+    assert region["family"]=="ema_rsi_trend"
+    assert region["evaluated_finalists"]==5
+    assert region["survivors"]==0
+    assert region["catastrophic_or_material_failures"]==5
+    assert region["failure_concentration"]==1.0
+    assert region["dominant_failing_gates"]==["cost_positive"]
+    assert region["policy_version"]==DEAD_REGION_POLICY["version"]
+    assert "0 passed every robustness gate" in region["reason"]
+    # Deterministic: identical input always produces identical output.
+    assert dead_regions(finalists_by_family,12)==regions
+    # A single survivor among >=5 disqualifies the family, even with catastrophic failures elsewhere.
+    with_survivor={"ema_rsi_trend":[_diagnostic_row("CATASTROPHIC_FAILURE") for _ in range(4)]
+                                    +[_diagnostic_row("HISTORICAL_POLICY_PASS_NOT_DEPLOYABLE")]}
+    assert dead_regions(with_survivor,12)==[]
+    # Zero survivors but failures are mostly mild (NEAR_MISS/INSUFFICIENT_EVIDENCE): concentration too low.
+    mild={"ema_rsi_trend":[_diagnostic_row("NEAR_MISS") for _ in range(4)]+[_diagnostic_row("CATASTROPHIC_FAILURE")]}
+    assert dead_regions(mild,12)==[]
+
+
+def test_research_memory_dead_regions_deterministic_over_real_historical_runs(tmp_path):
+    from adaptive_trading_lab.research_intelligence import research_memory,DEAD_REGION_POLICY
+    store,spec,frames=setup_experiment(tmp_path)
+    try:
+        for seed in (17,23,31,41,53):
+            factory.run_experiment(store,replace(spec,seed=seed),frames)
+        first=research_memory(store,max_experiments=12)
+        second=research_memory(store,max_experiments=12)
+        assert first==second  # same real evidence in the store must always yield the same memory
+        assert len(first["experiments"])==5
+        assert isinstance(first["known_dead_regions"],list)
+        for region in first["known_dead_regions"]:
+            assert region["evaluated_finalists"]>=DEAD_REGION_POLICY["minimum_evaluated_finalists"]
+            assert region["survivors"]==0
+            assert region["failure_concentration"]>=DEAD_REGION_POLICY["minimum_catastrophic_or_material_concentration"]
+            assert region["policy_version"]==DEAD_REGION_POLICY["version"]
+    finally: store.close()
+
+
 def test_v2_contract_evidence_budget_rejection_and_safety(tmp_path,monkeypatch):
     store,spec,frames=setup_experiment(tmp_path)
     monkeypatch.setattr(factory,"fast_backtest_metrics",passing_metrics)
