@@ -2,7 +2,7 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from adaptive_trading_lab.fleet_models import FleetBot
+from adaptive_trading_lab.fleet_models import FleetBot, strategy_from_dict
 from adaptive_trading_lab.search import generate_candidates
 
 
@@ -30,3 +30,11 @@ def test_hourly_fleet_strictly_enforces_intraday_limit():
         FleetBot(replace(specimen(), max_holding_bars=24), "BTCUSDT")
     with pytest.raises(ValueError, match="1h"):
         FleetBot(specimen(), "BTCUSDT", interval="5m")
+
+
+def test_persisted_finalist_spec_round_trips_without_changing_identity():
+    import json
+    spec = specimen()
+    restored = strategy_from_dict(json.loads(json.dumps(spec.to_dict())))
+    assert spec == restored
+    assert FleetBot(spec, "BTCUSDT").bot_id == FleetBot(restored, "BTCUSDT").bot_id

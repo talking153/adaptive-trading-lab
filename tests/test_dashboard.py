@@ -77,3 +77,18 @@ def test_dashboard_loads_fleet_alongside_legacy_and_keeps_execution_locked(tmp_p
     assert payload["execution"]["live"] == "disabled"
     for content in ('dir="rtl"', 'עדיין אין אסטרטגיה מנצחת או מאומתת', 'fleet-spans', 'fleet-candidates', 'span.start_utc', 'span.end_utc', 'span.sha256', 'not_validated'):
         assert content in _DASHBOARD_HTML or content in json.dumps(payload)
+
+
+def test_dashboard_discloses_per_bot_validation_without_execution_unlock(tmp_path):
+    from adaptive_trading_lab.dashboard import _DASHBOARD_HTML
+    state = {"schema_version": 1, "experiment_id": "bounded", "counts": {"validated": 1},
+             "fleet_counts": {"lifecycle": {"validated": 1}}, "final_holdout_sealed": True,
+             "definition": {"markets": {}}, "bots": [{"status": "validated"}]}
+    (tmp_path / "validation.json").write_text(json.dumps(state), encoding="utf-8")
+    payload = build_dashboard_payload(tmp_path / "continuous.json", probe=lambda config: GatewayProbe(False, False, config.host, config.port))
+    assert payload["validation"] == state
+    assert payload["validation_status"] == "no_validated_strategy"
+    assert payload["evidence_scope"] == "historically_exposed_diagnostic_only"
+    assert payload["execution"]["paper"] == "locked" and payload["execution"]["live"] == "disabled"
+    for value in ("validation-spans", "validation-bots", "training", "internal_validation", "final_holdout", "rejectionNames", "DSR", "עלויות כפולות", "אימות פנימי בלבד"):
+        assert value in _DASHBOARD_HTML

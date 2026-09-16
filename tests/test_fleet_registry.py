@@ -22,6 +22,8 @@ def test_registry_idempotence_append_only_and_promotion_lock(tmp_path):
         for status in ("validated", "shadow", "champion"):
             with pytest.raises(ValueError, match="promotion"):
                 registry.event(bot.bot_id, status, "in_sample_winner")
+        with pytest.raises(ValueError, match="persisted per-bot gate"):
+            registry.record_validation_outcome("missing-experiment", bot.bot_id)
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             registry.connection.execute("UPDATE bots SET market='ETHUSDT'")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):

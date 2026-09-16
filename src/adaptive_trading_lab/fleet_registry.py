@@ -73,10 +73,58 @@ class FleetRegistry:
                 reason TEXT NOT NULL, created_at TEXT NOT NULL,
                 UNIQUE(bot_id, status, reason)
             );
+            CREATE TABLE IF NOT EXISTS validation_experiments (
+                experiment_id TEXT PRIMARY KEY, epoch_id TEXT NOT NULL REFERENCES dataset_epochs,
+                definition_json TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS validation_stages (
+                experiment_id TEXT NOT NULL REFERENCES validation_experiments,
+                stage TEXT NOT NULL, evidence_json TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(experiment_id,stage)
+            );
+            CREATE TABLE IF NOT EXISTS validation_attempts (
+                experiment_id TEXT NOT NULL REFERENCES validation_experiments,
+                position INTEGER NOT NULL, candidate_index INTEGER NOT NULL, bot_id TEXT NOT NULL,
+                semantic_hash TEXT NOT NULL, market TEXT NOT NULL, spec_json TEXT NOT NULL,
+                eligible INTEGER NOT NULL, reasons_json TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(experiment_id,position), UNIQUE(experiment_id,candidate_index)
+            );
+            CREATE TABLE IF NOT EXISTS validation_training (
+                experiment_id TEXT NOT NULL REFERENCES validation_experiments,
+                bot_id TEXT NOT NULL REFERENCES bots, result_json TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(experiment_id,bot_id)
+            );
+            CREATE TABLE IF NOT EXISTS validation_finalists (
+                experiment_id TEXT NOT NULL REFERENCES validation_experiments,
+                bot_id TEXT NOT NULL REFERENCES bots, rank INTEGER NOT NULL,
+                spec_sha256 TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(experiment_id,bot_id), UNIQUE(experiment_id,rank)
+            );
+            CREATE TABLE IF NOT EXISTS validation_folds (
+                experiment_id TEXT NOT NULL, bot_id TEXT NOT NULL, fold INTEGER NOT NULL,
+                cost_mode TEXT NOT NULL CHECK(cost_mode IN ('normal','stress')),
+                evidence_json TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(experiment_id,bot_id,fold,cost_mode),
+                FOREIGN KEY(experiment_id,bot_id) REFERENCES validation_finalists(experiment_id,bot_id)
+            );
+            CREATE TABLE IF NOT EXISTS validation_aggregates (
+                experiment_id TEXT NOT NULL, bot_id TEXT NOT NULL, evidence_json TEXT NOT NULL,
+                gate_json TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(experiment_id,bot_id),
+                FOREIGN KEY(experiment_id,bot_id) REFERENCES validation_finalists(experiment_id,bot_id)
+            );
+            CREATE TABLE IF NOT EXISTS validation_lifecycle (
+                experiment_id TEXT NOT NULL, bot_id TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('validated','rejected')),
+                created_at TEXT NOT NULL, PRIMARY KEY(experiment_id,bot_id),
+                FOREIGN KEY(experiment_id,bot_id) REFERENCES validation_aggregates(experiment_id,bot_id)
+            );
         """)
         for table in ("bots", "dataset_epochs", "dataset_snapshots", "generators",
                       "generation_cursor", "generation_attempts", "evaluations", "lifecycle_events",
-                      "dataset_artifacts", "dataset_epoch_events"):
+                      "dataset_artifacts", "dataset_epoch_events", "validation_experiments",
+                      "validation_stages", "validation_attempts", "validation_training",
+                      "validation_finalists", "validation_folds", "validation_aggregates", "validation_lifecycle"):
             for operation in ("UPDATE", "DELETE"):
                 self.connection.execute(
                     f"CREATE TRIGGER IF NOT EXISTS immutable_{table}_{operation} "
@@ -125,7 +173,7 @@ class FleetRegistry:
 
     def event(self, bot_id: str, status: str, reason: str) -> None:
         if status not in ("generated", "screened", "rejected"):
-            raise ValueError("Per-bot validation is not implemented; promotion is prohibited")
+            raise ValueError("Direct promotion is prohibited; use the persisted per-bot validation gate")
         self.connection.execute(
             "INSERT OR IGNORE INTO lifecycle_events(bot_id,status,reason,created_at) VALUES (?,?,?,?)",
             (bot_id, status, reason, utc_now()),
@@ -139,6 +187,36 @@ class FleetRegistry:
             (bot_id, epoch_id, discovery_sha256, canonical_json(protocol), canonical_json(result), utc_now()),
         )
         return cursor.rowcount == 1
+
+    def record_validation_outcome(self, experiment_id: str, bot_id: str) -> str:
+        row = self.connection.execute(
+            "SELECT gate_json FROM validation_aggregates WHERE experiment_id=? AND bot_id=?",
+            (experiment_id, bot_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("A persisted per-bot gate is required before promotion")
+        gate = json.loads(row[0])
+        if gate.get("passed") is True:
+            from .fleet_validation import GATES, promotion_gate
+            checks = gate.get("checks", [])
+            expected = {(key, operator, threshold) for key, operator, threshold in GATES}
+            supplied = {(check.get("metric"), check.get("operator"), check.get("threshold")) for check in checks}
+            metrics = {check.get("metric"): check.get("value") for check in checks}
+            folds = dict(self.connection.execute(
+                "SELECT cost_mode,COUNT(*) FROM validation_folds WHERE experiment_id=? AND bot_id=? GROUP BY cost_mode",
+                (experiment_id, bot_id),
+            ).fetchall())
+            if supplied != expected or not promotion_gate(metrics)["passed"] or min(folds.get("normal", 0), folds.get("stress", 0)) < 12:
+                raise ValueError("Promotion requires the complete strict gate and >=12 persisted normal/stress folds")
+        # Historical periods were exposed by earlier adaptive searches. A new
+        # parameter combination and approximate DSR cannot restore clean OOS.
+        # Keep numeric gates as diagnostics; this legacy protocol cannot promote.
+        status = "rejected"
+        self.connection.execute("INSERT OR IGNORE INTO validation_lifecycle VALUES (?,?,?,?)",
+                                (experiment_id, bot_id, status, utc_now()))
+        if status == "rejected":
+            self.event(bot_id, "rejected", f"validation:{experiment_id}:historical_evidence_not_promotion_eligible")
+        return status
 
     def counts(self) -> dict[str, Any]:
         counts = {}
@@ -155,6 +233,16 @@ class FleetRegistry:
         ):
             lifecycle[row["status"]] = row["n"]
         counts["lifecycle"] = lifecycle
+        validated = {row[0] for row in self.connection.execute(
+            "SELECT DISTINCT bot_id FROM validation_lifecycle WHERE status='validated'"
+        )}
+        for bot_id in validated:
+            previous = self.connection.execute("SELECT status FROM lifecycle_events WHERE bot_id=? ORDER BY event_id DESC LIMIT 1", (bot_id,)).fetchone()
+            if previous:
+                lifecycle[previous[0]] -= 1
+            lifecycle["validated"] += 1
+        counts["validation_training_evaluations"] = self.connection.execute("SELECT COUNT(*) FROM validation_training").fetchone()[0]
+        counts["validation_fold_evaluations"] = self.connection.execute("SELECT COUNT(*) FROM validation_folds").fetchone()[0]
         return counts
 
     def top_screened(self, limit: int = 15, *, epoch_id: str | None = None) -> list[dict[str, Any]]:

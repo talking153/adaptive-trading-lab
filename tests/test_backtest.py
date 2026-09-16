@@ -108,12 +108,35 @@ def test_intraday_limit_closes_trade_after_24_hours_even_with_large_bar_limit() 
 
     result = run_backtest(frame, strategy, compiled, BacktestConfig(fee_bps=0))
 
-    assert result.trades[0].exit_reason == "time"
+    assert result.trades[0].exit_reason == "time_at_open"
     assert result.trades[0].exit_index - result.trades[0].entry_index == 24
     fast = fast_backtest_metrics(
         prepare_market(frame), strategy, compiled, BacktestConfig(fee_bps=0)
     )
     assert fast["total_return"] == pytest.approx(result.metrics["total_return"])
+
+
+def test_deadline_does_not_wait_until_expiry_bars_close():
+    from dataclasses import replace
+    frame = _frame([(100, 101, 99, 100), (100, 101, 99, 100), (100, 115, 99, 115)])
+    compiled = CompiledStrategy(pd.Series([True, False, False]), pd.Series([False] * 3), pd.Series([20.] * 3))
+    spec = replace(_strategy(), max_holding_minutes=60)
+    config = BacktestConfig(fee_bps=0, slippage_bps=0)
+    result = run_backtest(frame, spec, compiled, config)
+    assert result.trades[0].exit_reason == 'time_at_open'
+    assert result.trades[0].exit_price == 100
+    assert fast_backtest_metrics(prepare_market(frame), spec, compiled, config) == pytest.approx(result.metrics)
+
+
+def test_funding_applies_to_carried_position_before_opposite_exit_not_new_entry():
+    frame = _frame([(100, 101, 99, 100)] * 3)
+    frame['funding_rate'] = [0., .01, .02]
+    compiled = CompiledStrategy(pd.Series([True, False, False]), pd.Series([False, True, False]), pd.Series([20.] * 3))
+    config = BacktestConfig(fee_bps=0, slippage_bps=0)
+    result = run_backtest(frame, _strategy(), compiled, config)
+    assert result.trades[0].funding_return == .02
+    assert result.trades[0].net_return == -.02
+    assert fast_backtest_metrics(prepare_market(frame), _strategy(), compiled, config) == pytest.approx(result.metrics)
 
 
 def test_mnq_futures_cost_model_uses_dollars_per_point() -> None:
@@ -136,3 +159,31 @@ def test_mnq_futures_cost_model_uses_dollars_per_point() -> None:
 
     assert reference.trades[0].net_return == pytest.approx((10 * 2 - 2) / 10_000)
     assert fast["total_return"] == pytest.approx(reference.metrics["total_return"])
+
+
+@pytest.mark.parametrize("side,gap,expected", [(1, 80, -0.20), (-1, 120, -0.20)])
+def test_stop_gap_fills_at_adverse_open(side, gap, expected):
+    frame = _frame([(100, 101, 99, 100), (100, 101, 99, 100),
+                    (gap, gap + 1, gap - 1, gap)])
+    compiled = CompiledStrategy(pd.Series([side == 1, False, False]),
+                                pd.Series([side == -1, False, False]), pd.Series([5.] * 3))
+    config = BacktestConfig(fee_bps=0, slippage_bps=0)
+    result = run_backtest(frame, _strategy(), compiled, config)
+    assert result.trades[0].exit_price == gap
+    assert result.trades[0].net_return == pytest.approx(expected)
+    assert fast_backtest_metrics(prepare_market(frame), _strategy(), compiled, config) == pytest.approx(result.metrics)
+
+
+def test_fixed_contract_pnl_is_added_not_compounded():
+    from dataclasses import replace
+    frame = _frame([(100, 101, 99, 100), (100, 111, 99, 110),
+                    (100, 111, 99, 110)])
+    compiled = CompiledStrategy(pd.Series([True, True, False]), pd.Series([False] * 3),
+                                pd.Series([20.] * 3))
+    config = BacktestConfig(starting_equity=100, point_value=2, tick_size=.25,
+                            fee_bps=0, slippage_bps=0)
+    spec = replace(_strategy(), max_holding_bars=1)
+    result = run_backtest(frame, spec, compiled, config)
+    assert len(result.trades) == 2
+    assert result.metrics["total_return"] == pytest.approx(.4)
+    assert fast_backtest_metrics(prepare_market(frame), spec, compiled, config) == pytest.approx(result.metrics)

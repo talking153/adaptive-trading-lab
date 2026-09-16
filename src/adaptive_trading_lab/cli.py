@@ -30,12 +30,54 @@ from .ib_gateway import (
 )
 from .dashboard import run_dashboard
 from .fleet import run_fleet_cycle
+from .fleet_validation import ValidationProtocol, run_validation_experiment
+from .research_factory import run_factory
 from .validation import WalkForwardConfig, walk_forward_validate
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="adaptive-lab")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    research = commands.add_parser("research", help="Persisted, bounded research orchestration; never trading")
+    actions = research.add_subparsers(dest="research_action", required=True)
+    for name in ("plan", "run", "stop", "budget", "report", "audit", "benchmark", "intelligence"):
+        action = actions.add_parser(name)
+        action.add_argument("--database", type=Path, default=Path("state/research.sqlite3"))
+        action.add_argument("--registry", type=Path, default=Path("state/fleet.sqlite3"))
+        action.add_argument("--state", type=Path, default=Path("state/orchestrator.json"))
+        if name in {"plan", "run", "stop", "budget"}:
+            action.add_argument("--run-id", required=True)
+        if name == "run": action.add_argument("--resume",action="store_true")
+        if name == "plan":
+            action.add_argument("--budget", type=int, default=1000)
+            action.add_argument("--generations", type=int, default=2)
+            action.add_argument("--max-total-candidates",type=int)
+            action.add_argument("--seed", type=int, default=101)
+            action.add_argument("--epoch")
+            action.add_argument("--director", choices=("heuristic", "openai"), default="heuristic")
+            action.add_argument("--model", default="gpt-6-astra")
+        if name == "report":
+            action.add_argument("--experiment", required=True)
+        if name == "intelligence":
+            action.add_argument("--experiment")
+            action.add_argument("--markdown", type=Path)
+        if name == "audit":
+            action.add_argument("--raw-directory", type=Path, default=Path("data/raw"))
+        if name == "benchmark":
+            action.add_argument("--seed", type=int, default=201)
+        if name in {"report", "audit", "benchmark", "intelligence"}:
+            action.add_argument("--output", type=Path)
+
+    factory = commands.add_parser("research-factory", help="Run/replay bounded immutable research generations, with no trading")
+    factory.add_argument("--epoch")
+    factory.add_argument("--budget", type=int, default=64)
+    factory.add_argument("--generations", type=int, default=2)
+    factory.add_argument("--seed", type=int, default=41)
+    factory.add_argument("--registry", type=Path, default=Path("state/fleet.sqlite3"))
+    factory.add_argument("--database", type=Path, default=Path("state/research.sqlite3"))
+    factory.add_argument("--state", type=Path, default=Path("state/factory.json"))
+    factory.add_argument("--proposal", type=Path, help="Validated evidence-linked JSON proposal; never executable AI code")
 
     demo = commands.add_parser("demo", help="Screen generated strategies on deterministic synthetic data")
     demo.add_argument("--bars", type=int, default=5_000)
@@ -174,6 +216,17 @@ def build_parser() -> argparse.ArgumentParser:
     fleet.add_argument("--state", type=Path, default=Path("state/fleet.json"))
     fleet.add_argument("--through-cursor", type=int, help="Stop at this cumulative cursor; replaying a completed target adds no evaluations")
 
+    validate = commands.add_parser("fleet-validate", help="Run/replay a frozen per-bot internal validation experiment; final holdout stays sealed")
+    validate.add_argument("--experiment", required=True, help="Immutable experiment ID; reuse with identical options to resume")
+    validate.add_argument("--epoch")
+    validate.add_argument("--registry", type=Path, default=Path("state/fleet.sqlite3"))
+    validate.add_argument("--state", type=Path, default=Path("state/validation.json"))
+    validate.add_argument("--batch-size", type=int, default=48)
+    validate.add_argument("--finalists", type=int, default=3)
+    validate.add_argument("--seed", type=int, default=19)
+    validate.add_argument("--reserve-bars", type=int, default=4_320)
+    validate.add_argument("--folds", type=int, default=12)
+
     gateway = commands.add_parser(
         "ib-check",
         help="Check the local IB Gateway paper socket and official Python API",
@@ -216,7 +269,61 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    if args.command == "demo":
+    if args.command == "research":
+        from .research_orchestrator import plan_run, execute_run
+        from .research_models import ResearchStore
+        from .research_report import build_report
+        from .fleet import _publish
+        if args.research_action == "plan":
+            output = plan_run(args.database, args.registry, args.run_id, args.budget, args.generations,
+                              args.seed, args.epoch, args.director, args.model, args.state,args.max_total_candidates)
+        elif args.research_action == "run":
+            output = execute_run(args.database, args.registry, args.run_id, args.state,resume=args.resume)
+            output = {k: v for k, v in output.items() if k != "reports"}
+        elif args.research_action == "stop":
+            from .research_control import request_stop
+            output=request_stop(args.database,args.run_id)
+        elif args.research_action == "budget":
+            from .research_control import budget_status
+            from .research_orchestrator import RunStore
+            store=ResearchStore(args.database)
+            try:
+                RunStore(store)
+                output=budget_status(store.connection,args.run_id)
+            finally: store.close()
+        elif args.research_action == "report":
+            store = ResearchStore(args.database)
+            try:
+                output = build_report(store, args.experiment)
+            finally:
+                store.close()
+        elif args.research_action == "audit":
+            from .research_data_policy import audit_data
+            output = audit_data(args.registry, args.raw_directory)
+        elif args.research_action == "intelligence":
+            from .research_intelligence import aggregate_history, diagnose_experiment, human_report
+            store = ResearchStore(args.database)
+            try:
+                output = diagnose_experiment(store, args.experiment) if args.experiment else aggregate_history(store)
+            finally:
+                store.close()
+            if args.markdown:
+                args.markdown.parent.mkdir(parents=True, exist_ok=True)
+                args.markdown.write_text(human_report(output), encoding="utf-8")
+        else:
+            from .research_benchmark import benchmark
+            output = benchmark(args.database, args.registry, args.seed)
+        if getattr(args, "output", None):
+            _publish(args.output, output)
+        print(json.dumps(output, indent=2, ensure_ascii=True))
+    elif args.command == "research-factory":
+        state = run_factory(registry_path=args.registry, database=args.database, state_path=args.state,
+                            epoch_id=args.epoch, budget=args.budget, generations=args.generations, seed=args.seed,
+                            proposal_path=args.proposal)
+        print(json.dumps({"status": state["status"], "history": state["history_counts"],
+                          "experiments": [{"id": e["experiment_id"], "funnel": e["funnel"],
+                                           "measurement": e["measurement"]} for e in state["experiments"]]}, indent=2))
+    elif args.command == "demo":
         _run_demo(args)
     elif args.command == "screen":
         _run_screen(args)
@@ -245,6 +352,17 @@ def main() -> None:
                                 migrate_from=args.migrate_from)
         print(json.dumps({"state": str(args.state), "counts": state["counts"],
                           "cursor": state["generator"]["cursor"], "status": state["status"]}, indent=2))
+    elif args.command == "fleet-validate":
+        state = run_validation_experiment(experiment_id=args.experiment, epoch_id=args.epoch,
+            registry_path=args.registry, state_path=args.state,
+            protocol=ValidationProtocol(batch_size=args.batch_size, finalists=args.finalists,
+                                        seed=args.seed, reserve_bars=args.reserve_bars, folds=args.folds))
+        print(json.dumps({"experiment": state["experiment_id"], "status": state["status"],
+                          "counts": state["counts"], "state": str(args.state),
+                          "trial_cohort": state["stages"].get("cohort_frozen"),
+                          "bot_results": [{"bot_id": row["bot_id"], "status": row["status"],
+                                           "summary": row["summary"], "rejection_reasons": row["gate"]["rejection_reasons"]}
+                                          for row in state["bots"]]}, indent=2))
     elif args.command == "ib-check":
         _run_ib_check(args)
     elif args.command == "ib-fetch-mnq":

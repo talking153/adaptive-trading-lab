@@ -6,6 +6,7 @@ import json
 import math
 import os
 import tempfile
+import time
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Iterable
@@ -163,7 +164,16 @@ def _publish(path: Path, state: dict) -> None:
             json.dump(state, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        # Windows readers may briefly hold a non-delete-sharing file handle.
+        # Keep replacement atomic; never truncate the visible projection.
+        for attempt in range(7):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == 6:
+                    raise
+                time.sleep(.02 * (2 ** attempt))
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -230,6 +240,8 @@ def run_fleet_cycle(
         db.execute("INSERT OR IGNORE INTO generators VALUES (?,?,?)", (generator_id, canonical_json(generator), utc_now()))
         start = db.execute("SELECT COALESCE(MAX(position),0) FROM generation_cursor WHERE generator_id=?", (generator_id,)).fetchone()[0]
         end = max(start, min(capacity, start + batch_size, through_cursor if through_cursor is not None else capacity))
+        if end > start and db.execute("SELECT 1 FROM validation_experiments LIMIT 1").fetchone():
+            raise ValueError("An internal validation reserve is locked. Use fleet-validate for new training-only candidates; fleet-cycle permits completed-target replay only")
         pending: dict[str, list[FleetBot]] = {market: [] for market in markets}
         queued = set()
         for position in range(start, end):
@@ -257,10 +269,12 @@ def run_fleet_cycle(
                                f"{epoch_id}:{fingerprint(protocol)}:" + ("not_validated" if passed else "discovery_filter_failed_not_validated"))
         db.execute("INSERT OR IGNORE INTO generation_cursor VALUES (?,?,?)", (generator_id, end, utc_now()))
         active_epoch_id = registry.active_epoch_id()
+        counts = registry.counts()
         state = {
-            "schema_version": 1, "completed_at": utc_now(), "status": "no_validated_strategy",
-            "validation_reason": "Per-bot out-of-sample validation is not implemented",
-            "counts": registry.counts(), "generator": {**generator, "generator_id": generator_id, "cursor": end, "exhausted": end == capacity},
+            "schema_version": 1, "completed_at": utc_now(),
+            "status": "internally_validated_only" if counts["lifecycle"]["validated"] else "no_validated_strategy",
+            "validation_reason": "Discovery screening alone is not validation; see the separate per-bot experiment evidence",
+            "counts": counts, "generator": {**generator, "generator_id": generator_id, "cursor": end, "exhausted": end == capacity},
             "cycle": {"start_cursor": start, "end_cursor": end, "attempts": end - start},
             "dataset": dataset, "epochs": registry.epochs(), "top_screened": registry.top_screened(epoch_id=epoch_id),
             "active_epoch_id": active_epoch_id, "displayed_epoch_id": epoch_id,

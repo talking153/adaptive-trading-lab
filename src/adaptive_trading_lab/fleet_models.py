@@ -6,7 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from .dsl import StrategySpec
+from .dsl import IndicatorSpec, Rule, StrategySpec
 
 IMPLEMENTATION_VERSION = "fleet-screen-v1"
 GENERATOR_VERSION = "intraday-catalog-v1"
@@ -29,6 +29,17 @@ def strategy_semantics(strategy: StrategySpec) -> dict[str, Any]:
     for key in ("long_entry_all", "short_entry_all"):
         value[key] = sorted(value[key], key=canonical_json)
     return value
+
+
+def strategy_from_dict(value: dict[str, Any]) -> StrategySpec:
+    """Restore the exact immutable specification recorded in SQLite."""
+    data = dict(value)
+    for side in ("long_entry_all", "short_entry_all"):
+        data[side] = tuple(Rule(IndicatorSpec(**rule["left"]), rule["operator"],
+                                IndicatorSpec(**rule["right"]) if isinstance(rule["right"], dict) else rule["right"])
+                           for rule in data[side])
+    data["metadata"] = tuple(tuple(item) for item in data.get("metadata", ()))
+    return StrategySpec(**data)
 
 
 @dataclass(frozen=True, slots=True)

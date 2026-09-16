@@ -47,10 +47,14 @@ def _backtest_returns(
         signal_index = index - 1
 
         if side != 0:
+            if use_funding and np.isfinite(funding_values[index]):
+                funding_return += side * funding_values[index]
+            expired = (timestamp_ns[index] - timestamp_ns[entry_index]
+                       >= max_holding_minutes * 60_000_000_000)
             opposite = (side == 1 and short_entries[signal_index]) or (
                 side == -1 and long_entries[signal_index]
             )
-            if opposite:
+            if opposite or expired:
                 if futures_mode:
                     exit_price = open_values[index] + (-slippage_ticks * tick_size if side == 1 else slippage_ticks * tick_size)
                     trade_returns[trade_count] = (
@@ -90,11 +94,6 @@ def _backtest_returns(
         if side == 0:
             continue
 
-        if use_funding:
-            funding = funding_values[index]
-            if np.isfinite(funding):
-                funding_return += side * funding
-
         if side == 1:
             stop_touched = low_values[index] <= stop_price
             target_touched = high_values[index] >= target_price
@@ -105,15 +104,13 @@ def _backtest_returns(
         should_exit = False
         raw_exit = 0.0
         if stop_touched:
-            raw_exit = stop_price
+            raw_exit = min(stop_price, open_values[index]) if side == 1 else max(stop_price, open_values[index])
             should_exit = True
         elif target_touched:
             raw_exit = target_price
             should_exit = True
         elif (
             index - entry_index + 1 >= max_holding_bars
-            or timestamp_ns[index] - timestamp_ns[entry_index]
-            >= max_holding_minutes * 60_000_000_000
         ):
             raw_exit = close_values[index]
             should_exit = True
@@ -210,7 +207,9 @@ def _metrics_from_returns(returns: np.ndarray, config: BacktestConfig) -> dict[s
     average_loss = float(abs(losses.mean())) if len(losses) else 0.0
     gross_profit = float(wins.sum())
     gross_loss = float(abs(losses.sum()))
-    if len(returns):
+    if len(returns) and config.point_value is not None:
+        curve = np.r_[config.starting_equity, config.starting_equity * (1.0 + np.cumsum(returns))]
+    elif len(returns):
         curve = np.r_[config.starting_equity, config.starting_equity * np.cumprod(1.0 + config.allocation * returns)]
     else:
         curve = np.array([config.starting_equity], dtype=float)

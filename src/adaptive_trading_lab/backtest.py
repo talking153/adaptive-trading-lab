@@ -101,15 +101,21 @@ def run_backtest(
         signal_index = index - 1
 
         if position is not None:
+            # Funding is an event at the bar open for inventory carried INTO
+            # that timestamp, before exits/new entries at the same open.
+            if market.funding_rate is not None and np.isfinite(market.funding_rate[index]):
+                position.funding_return += position.side * market.funding_rate[index]
+            expired = (market.timestamp_ns[index] - market.timestamp_ns[position.entry_index]
+                       >= spec.max_holding_minutes * 60_000_000_000)
             opposite = (
                 position.side == 1 and short_entries[signal_index]
             ) or (
                 position.side == -1 and long_entries[signal_index]
             )
-            if opposite:
-                trade = _close_trade(position, index, market.open[index], "opposite_signal", settings)
+            if opposite or expired:
+                trade = _close_trade(position, index, market.open[index], "time_at_open" if expired else "opposite_signal", settings)
                 trades.append(trade)
-                equity *= 1.0 + settings.allocation * trade.net_return
+                equity = _update_equity(equity, trade.net_return, settings)
                 equity_points.append(equity)
                 position = None
                 continue
@@ -130,11 +136,6 @@ def run_backtest(
         if position is None:
             continue
 
-        if market.funding_rate is not None:
-            funding_rate = market.funding_rate[index]
-            if np.isfinite(funding_rate):
-                position.funding_return += position.side * funding_rate
-
         high = market.high[index]
         low = market.low[index]
         if position.side == 1:
@@ -145,15 +146,15 @@ def run_backtest(
             target_touched = low <= position.target_price
 
         if stop_touched:
-            raw_exit = position.stop_price
+            # A stop-market cannot fill back at the stop after an adverse gap.
+            raw_exit = (min(position.stop_price, market.open[index]) if position.side == 1
+                        else max(position.stop_price, market.open[index]))
             reason = "stop"
         elif target_touched:
             raw_exit = position.target_price
             reason = "target"
         elif (
             index - position.entry_index + 1 >= spec.max_holding_bars
-            or market.timestamp_ns[index] - market.timestamp_ns[position.entry_index]
-            >= spec.max_holding_minutes * 60_000_000_000
         ):
             raw_exit = market.close[index]
             reason = "time"
@@ -162,7 +163,7 @@ def run_backtest(
 
         trade = _close_trade(position, index, raw_exit, reason, settings)
         trades.append(trade)
-        equity *= 1.0 + settings.allocation * trade.net_return
+        equity = _update_equity(equity, trade.net_return, settings)
         equity_points.append(equity)
         position = None
 
@@ -170,11 +171,18 @@ def run_backtest(
         final_index = len(market.close) - 1
         trade = _close_trade(position, final_index, market.close[final_index], "end_of_data", settings)
         trades.append(trade)
-        equity *= 1.0 + settings.allocation * trade.net_return
+        equity = _update_equity(equity, trade.net_return, settings)
         equity_points.append(equity)
 
     metrics = _metrics(trades, equity_points, settings, fee_rate)
     return BacktestResult(spec.name, tuple(trades), metrics)
+
+
+def _update_equity(equity: float, net_return: float, config: BacktestConfig) -> float:
+    if config.point_value is not None:
+        # Fixed contract PnL is normalized to INITIAL equity, not current equity.
+        return equity + config.starting_equity * net_return
+    return equity * (1.0 + config.allocation * net_return)
 
 
 def prepare_market(frame: pd.DataFrame, *, validate: bool = True) -> PreparedMarket:
