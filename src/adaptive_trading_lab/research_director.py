@@ -11,7 +11,8 @@ from dataclasses import replace
 from .fleet_models import canonical_json, fingerprint
 from .research_models import ExperimentSpec
 
-FAMILIES = ("ema_rsi_trend", "donchian_breakout", "bollinger_mean_reversion", "momentum_trend")
+FAMILIES = ("ema_rsi_trend", "donchian_breakout", "bollinger_mean_reversion", "momentum_trend",
+            "volatility_breakout", "vwap_reversion", "momentum_divergence")
 DIRECTOR_VERSION = "constrained-director-v1"
 
 
@@ -153,7 +154,7 @@ def openai_analysis(report, model="gpt-6-astra", transport=None, *, schema=None,
     if len(report_json.encode()) > 100_000:
         raise ValueError("Compact report exceeds director input budget")
     payload = {"model": model, "store": False, "reasoning": {"effort": "high"}, "max_output_tokens": 6000,
-        "input": [{"role": "system", "content": "You are a skeptical research director, not a trader. Report facts are authoritative; never invent statistics. Separate observation, evidence paths, confidence and a testable hypothesis. Historical OOS is exposed, no result is deployable. Analyze overfitting, sample limitations and gate margins. Propose ONE next experiment; family weights 0.5..2 retaining all four families, unique integer holding horizons 1..23. Do not change costs, data, thresholds or budget. Evidence paths are dot-separated report paths. Narrative is unverified interpretation, never metrics."},
+        "input": [{"role": "system", "content": "You are a skeptical research director, not a trader. Report facts are authoritative; never invent statistics. Separate observation, evidence paths, confidence and a testable hypothesis. Historical OOS is exposed, no result is deployable. Analyze overfitting, sample limitations and gate margins. Propose ONE next experiment; family weights 0.5..2 retaining every family, unique integer holding horizons 1..23. Do not change costs, data, thresholds or budget. Evidence paths are dot-separated report paths. Narrative is unverified interpretation, never metrics."},
                   {"role": "user", "content": report_json}],
         "text": {"format": {"type": "json_schema", "name": "research_director", "strict": True, "schema": output_schema()}}}
     if schema is not None:

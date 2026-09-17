@@ -526,3 +526,107 @@ family: `donchian_breakout` — 12/12 evaluated finalists in the most recent
 example. Confirmed the V2 compact-context 100KB bound still holds with
 this field populated: a freshly computed (non-cached) real context report
 was 61,395 bytes.
+
+## Addendum — 2026-09-16: strategy catalog expanded (3 new families, 10 new indicators)
+
+Following an architecture consultation (Option A: keep the deterministic
+research engine and grow the search space vs. Option B: pivot to a
+continuous live-bot framework), the owner chose to expand the catalog
+first, on the reasoning that zero survivors across every run to date most
+likely reflects a search-space limitation, not a proven absence of edge,
+and that a live-execution architecture is premature before any strategy is
+certified.
+
+**New indicator kinds** (`dsl.py` / `indicators.py`, `SUPPORTED_INDICATORS`
+grew from 11 to 21): `vwap` (rolling volume-weighted average price),
+`vwap_upper`/`vwap_lower` (VWAP ± `multiplier` × ATR, mirroring the existing
+Bollinger-band pattern but ATR-based instead of stdev-based), `atr_ratio`
+(current ATR over its own trailing mean at a fixed 5x-longer baseline
+window — a volatility expansion/contraction filter), `volume_spike`
+(volume over its trailing mean, a dimensionless spike ratio),
+`macd_histogram` (MACD line minus its signal line at fixed fast=12/slow=26
+spans, `period` = tunable signal span — a zero-crossing is the classic
+MACD/signal cross), and `rsi_bull_divergence`/`rsi_bear_divergence`/
+`macd_bull_divergence`/`macd_bear_divergence` (a deterministic, vectorized
+divergence **proxy**: price prints a fresh window-extreme that the
+oscillator, evaluated over the same rolling window, does not confirm —
+traded off against exact swing-pivot matching for full vectorization and
+zero look-ahead; documented as a simplification in `indicators.py`, not
+textbook technical-analysis divergence detection).
+
+`indicators.py`'s existing `rsi`/`atr` branches were refactored into shared
+module-level helpers (`_rsi_series`, `_atr_series`) with **no formula
+change** — reused by the new divergence/ratio kinds. Every new kind reduces
+to a plain float `pd.Series`, so it needs zero Numba-specific work: both
+backtest engines (`backtest.py` reference, `fast.py` Numba) only ever
+consume `CompiledStrategy.long_entry`/`short_entry`/`atr`, never individual
+indicators directly.
+
+**New strategy families** (`search.py`, `FAMILIES` in `research_director.py`
+and the default `parameter_space` in `research_models.py` both updated to
+stay in sync — they cannot import from each other without a circular
+import, so this is a manually-synced duplication that already existed
+before this change):
+
+- `volatility_breakout` — Donchian-channel breakout gated by ATR expansion
+  (`atr_ratio`) AND volume-spike confirmation; directly implements the
+  "Volatility Expansion + Volume Confirmation" example from the request.
+- `vwap_reversion` — fades price extensions through ATR-scaled VWAP bands
+  (same structure as `bollinger_mean_reversion`, different volatility/anchor
+  basis: ATR true-range around a volume-weighted price instead of stdev
+  around a simple average).
+- `momentum_divergence` — RSI-divergence-only, MACD-divergence-only, and
+  RSI+MACD-confirmed variants at 5 lookback windows.
+
+Catalog size: 34,690 → **42,340** strategies (`catalog()` first-call: 0.43s;
+a full manifest-style scan over every rule: 0.012s — no measured
+performance regression).
+
+**Verified, not just implemented:**
+
+- 12 new tests in `tests/test_research_factory.py`: exact-formula
+  cross-checks for every new indicator (VWAP, VWAP bands, ATR ratio, volume
+  spike, MACD histogram), an isolated unit test of the divergence-detection
+  logic against hand-traced expected values, an end-to-end recomposition
+  check for the RSI/MACD divergence indicators, determinism (same input →
+  identical repeated output), compiled-signal shape/dtype checks for all 3
+  new families, a catalog-composition check (all 7 families present), a
+  look-ahead-bias check (mirroring `test_lookahead.py`'s pattern) for two
+  new-family strategies, and — the core Numba-compatibility proof — running
+  `research_factory.segment()` (which already raises
+  `RuntimeError("Fast/ledger reconciliation failed")` internally if the
+  Numba and reference engines ever disagree) across 15 sampled real
+  candidates from the 3 new families, all reconciling exactly, with real
+  trades produced.
+- `tests/test_search.py`'s existing family-composition assertion updated
+  (it strictly checked the family set and would otherwise fail once new
+  families exist — expected maintenance, not a regression).
+- Full suite: **132 passed** (120 + 12 new), clean run, ~17s.
+- Ran a real, small, bounded research run against the expanded catalog on
+  real frozen `discovery-v2` data (`catalog-expansion-check-01`, budget 128,
+  1 generation, `director=heuristic`, no paid model call): completed
+  cleanly, and a real `volatility_breakout` candidate reached the
+  robustness-finalist stage — proving the new family flows correctly
+  through cohort generation, training, diversity selection and robustness
+  gates end to end, not just in isolated unit tests. It failed 6 of 7 gates
+  (only `training_plateau` passed) — **zero survivors, as before; no
+  threshold was touched.**
+- Re-ran `research intelligence` (refreshes `state/intelligence.json` and
+  `reports/RECOMPUTED_RESEARCH_INTELLIGENCE.md`, including `known_dead_regions`
+  and `complexity()`'s indicator-tag analytics) against the expanded catalog
+  and the new real experiment: completed cleanly, no crash on the new
+  indicator kinds.
+
+**Not done / explicitly out of scope:** no literal volume-profile
+histogram/point-of-control indicator (documented trade-off in the code: a
+naive rolling-apply implementation risks becoming a new, unmeasured
+indicator-computation bottleneck — already the dominant measured cost per
+`docs/CLAUDE_HANDOFF.md`'s benchmark evidence — so `volume_spike` plus
+`vwap` stand in for "volume profile/spike detectors" instead); no raw
+`macd`/`macd_signal` indicator kinds separate from `macd_histogram` (a
+histogram zero-crossing already expresses the classic MACD/signal cross in
+one comparable series); `research_intelligence.py`'s family-combination tag
+mapping (`combos` in `aggregate_history`) was not extended for the new
+indicator kinds — purely descriptive analytics, not required by this task.
+`docs/GEMINI_HANDOFF.md` was not refreshed for this catalog expansion and is
+now stale on this point if it is still sent externally.

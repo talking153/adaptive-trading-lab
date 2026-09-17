@@ -23,6 +23,9 @@ def generate_candidates() -> Iterator[StrategySpec]:
         _breakout_candidates(),
         _mean_reversion_candidates(),
         _momentum_candidates(),
+        _volatility_breakout_candidates(),
+        _vwap_reversion_candidates(),
+        _momentum_divergence_candidates(),
     ]
     while generators:
         remaining = []
@@ -139,6 +142,89 @@ def _momentum_candidates() -> Iterator[StrategySpec]:
                             target_atr=target,
                             max_holding_bars=max(12, momentum_period),
                         )
+
+
+def _volatility_breakout_candidates() -> Iterator[StrategySpec]:
+    """Volatility expansion (ATR ratio) confirming a range breakout, with a volume spike filter."""
+    for channel in (12, 18, 24, 36, 48):
+        for atr_expansion_period in (10, 14, 20):
+            for expansion_threshold in (1.1, 1.25, 1.5):
+                for volume_period in (12, 24, 48):
+                    for spike_threshold in (1.25, 1.5, 2.0):
+                        atr_ratio = IndicatorSpec("atr_ratio", atr_expansion_period)
+                        spike = IndicatorSpec("volume_spike", volume_period)
+                        for stop in (1.0, 1.5, 2.0, 2.5):
+                            for target in (1.5, 2.0, 3.0, 4.0):
+                                yield StrategySpec(
+                                    name=(
+                                        f"volbreak_{channel}_atr_{atr_expansion_period}_{expansion_threshold:g}_"
+                                        f"vol_{volume_period}_{spike_threshold:g}_{stop:g}_{target:g}"
+                                    ),
+                                    family="volatility_breakout",
+                                    long_entry_all=(
+                                        Rule(PRICE, "gt", IndicatorSpec("donchian_high", channel, shift=1)),
+                                        Rule(atr_ratio, "gt", expansion_threshold),
+                                        Rule(spike, "gt", spike_threshold),
+                                    ),
+                                    short_entry_all=(
+                                        Rule(PRICE, "lt", IndicatorSpec("donchian_low", channel, shift=1)),
+                                        Rule(atr_ratio, "gt", expansion_threshold),
+                                        Rule(spike, "gt", spike_threshold),
+                                    ),
+                                    atr_period=14,
+                                    stop_atr=stop,
+                                    target_atr=target,
+                                    max_holding_bars=channel * 2,
+                                )
+
+
+def _vwap_reversion_candidates() -> Iterator[StrategySpec]:
+    """Fade price extensions away from a rolling VWAP, using ATR-scaled bands (not stdev)."""
+    for period in (16, 20, 30, 40, 60, 80):
+        for deviation in (1.0, 1.5, 2.0, 2.5):
+            lower_band = IndicatorSpec("vwap_lower", period, multiplier=deviation)
+            upper_band = IndicatorSpec("vwap_upper", period, multiplier=deviation)
+            for stop in (1.0, 1.5, 2.0, 2.5, 3.0):
+                for target in (0.75, 1.0, 1.5, 2.0, 2.5, 3.0):
+                    yield StrategySpec(
+                        name=f"vwaprev_{period}_{deviation:g}_{stop:g}_{target:g}",
+                        family="vwap_reversion",
+                        long_entry_all=(Rule(PRICE, "cross_below", lower_band),),
+                        short_entry_all=(Rule(PRICE, "cross_above", upper_band),),
+                        atr_period=14,
+                        stop_atr=stop,
+                        target_atr=target,
+                        max_holding_bars=period,
+                    )
+
+
+def _momentum_divergence_candidates() -> Iterator[StrategySpec]:
+    """RSI and/or MACD-histogram divergence: price extremity not confirmed by the oscillator."""
+    for window in (10, 14, 20, 30, 40):
+        rsi_bull = IndicatorSpec("rsi_bull_divergence", window)
+        rsi_bear = IndicatorSpec("rsi_bear_divergence", window)
+        macd_bull = IndicatorSpec("macd_bull_divergence", window)
+        macd_bear = IndicatorSpec("macd_bear_divergence", window)
+        variants = (
+            ("rsi", (Rule(rsi_bull, "gt", 0.5),), (Rule(rsi_bear, "gt", 0.5),)),
+            ("macd", (Rule(macd_bull, "gt", 0.5),), (Rule(macd_bear, "gt", 0.5),)),
+            ("rsi_macd_confirmed",
+             (Rule(rsi_bull, "gt", 0.5), Rule(macd_bull, "gt", 0.5)),
+             (Rule(rsi_bear, "gt", 0.5), Rule(macd_bear, "gt", 0.5))),
+        )
+        for source, long_rules, short_rules in variants:
+            for stop in (1.0, 1.5, 2.0, 2.5, 3.0):
+                for target in (1.5, 2.0, 2.5, 3.0, 4.0, 5.0):
+                    yield StrategySpec(
+                        name=f"divergence_{source}_{window}_{stop:g}_{target:g}",
+                        family="momentum_divergence",
+                        long_entry_all=long_rules,
+                        short_entry_all=short_rules,
+                        atr_period=14,
+                        stop_atr=stop,
+                        target_atr=target,
+                        max_holding_bars=max(24, window * 2),
+                    )
 
 
 @dataclass(frozen=True, slots=True)

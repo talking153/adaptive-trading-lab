@@ -16,6 +16,16 @@ SUPPORTED_INDICATORS = {
     "donchian_high",
     "donchian_low",
     "volume_sma",
+    "vwap",
+    "vwap_upper",
+    "vwap_lower",
+    "atr_ratio",
+    "volume_spike",
+    "macd_histogram",
+    "rsi_bull_divergence",
+    "rsi_bear_divergence",
+    "macd_bull_divergence",
+    "macd_bear_divergence",
 }
 SUPPORTED_OPERATORS = {"gt", "gte", "lt", "lte", "cross_above", "cross_below"}
 

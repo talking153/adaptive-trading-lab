@@ -1,17 +1,24 @@
 import json
 import sqlite3
 from dataclasses import asdict, replace
+from itertools import islice
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from adaptive_trading_lab import research_factory as factory
 from adaptive_trading_lab.backtest import BacktestConfig
+from adaptive_trading_lab.compiler import compile_strategy
 from adaptive_trading_lab.data import synthetic_regime_data
 from adaptive_trading_lab.dsl import IndicatorSpec, Rule, StrategySpec
 from adaptive_trading_lab.fleet import _snapshot
 from adaptive_trading_lab.fleet_models import fingerprint
+from adaptive_trading_lab.indicators import (IndicatorCache, DIVERGENCE_RSI_PERIOD, DIVERGENCE_MACD_SIGNAL_SPAN,
+                                             _atr_series, _rsi_series, _macd_histogram_series, _divergence_series)
 from adaptive_trading_lab.research_models import ExperimentSpec, ResearchStore, strategy_identity
+from adaptive_trading_lab.search import (_volatility_breakout_candidates, _vwap_reversion_candidates,
+                                         _momentum_divergence_candidates, generate_candidates)
 
 
 def strategy():
@@ -197,3 +204,158 @@ def test_factory_end_to_end_loads_only_frozen_discovery(tmp_path, monkeypatch):
     assert replay['history_counts'] == first['history_counts']
     assert replay['experiments'] == first['experiments']
     assert first['holdout_evaluations'] == 0
+
+
+# ---------------------------------------------------------------------------
+# Expanded strategy catalog: new indicators (VWAP, ATR-ratio volatility filter,
+# volume spike, MACD histogram, RSI/MACD divergence) and the new strategy
+# families built from them (volatility_breakout, vwap_reversion, momentum_divergence).
+# ---------------------------------------------------------------------------
+
+def test_vwap_matches_volume_weighted_rolling_formula():
+    frame = pd.DataFrame({
+        'high':   [10., 11., 9., 13., 14., 12.],
+        'low':    [8., 9., 7., 11., 12., 10.],
+        'close':  [9., 10., 8., 12., 13., 11.],
+        'volume': [100., 50., 200., 80., 120., 60.],
+    })
+    series = IndicatorCache(frame).get(IndicatorSpec('vwap', period=3))
+    typical = (frame['high'] + frame['low'] + frame['close']) / 3.0
+    expected = ((typical * frame['volume']).rolling(3, min_periods=3).sum()
+                / frame['volume'].rolling(3, min_periods=3).sum()).astype(float)
+    pd.testing.assert_series_equal(series, expected, check_names=False)
+    assert series.iloc[:2].isna().all()
+
+
+def test_vwap_bands_equal_vwap_plus_minus_multiplier_times_atr():
+    frame = synthetic_regime_data(300, seed=8)
+    cache = IndicatorCache(frame)
+    vwap = cache.get(IndicatorSpec('vwap', period=20))
+    atr = cache.get(IndicatorSpec('atr', period=20))
+    upper = cache.get(IndicatorSpec('vwap_upper', period=20, multiplier=1.5))
+    lower = cache.get(IndicatorSpec('vwap_lower', period=20, multiplier=1.5))
+    pd.testing.assert_series_equal(upper, (vwap + 1.5 * atr).astype(float), check_names=False)
+    pd.testing.assert_series_equal(lower, (vwap - 1.5 * atr).astype(float), check_names=False)
+
+
+def test_atr_ratio_matches_expansion_formula():
+    frame = synthetic_regime_data(400, seed=3)
+    series = IndicatorCache(frame).get(IndicatorSpec('atr_ratio', period=10))
+    atr = _atr_series(frame, 10)
+    baseline = atr.rolling(50, min_periods=50).mean()
+    expected = (atr / baseline.replace(0.0, np.nan)).astype(float)
+    pd.testing.assert_series_equal(series, expected, check_names=False)
+
+
+def test_volume_spike_matches_ratio_formula():
+    frame = synthetic_regime_data(200, seed=4)
+    series = IndicatorCache(frame).get(IndicatorSpec('volume_spike', period=20))
+    baseline = frame['volume'].astype(float).rolling(20, min_periods=20).mean()
+    expected = (frame['volume'].astype(float) / baseline.replace(0.0, np.nan)).astype(float)
+    pd.testing.assert_series_equal(series, expected, check_names=False)
+
+
+def test_macd_histogram_matches_ema_difference_formula():
+    frame = synthetic_regime_data(300, seed=6)
+    series = IndicatorCache(frame).get(IndicatorSpec('macd_histogram', period=9))
+    expected = _macd_histogram_series(frame['close'].astype(float), 9)
+    pd.testing.assert_series_equal(series, expected.astype(float), check_names=False)
+
+
+def test_divergence_series_detects_unconfirmed_price_extreme():
+    # index3: price makes a fresh 3-bar low (8) but the oscillator does NOT (28 > window min 25).
+    price = pd.Series([10., 9., 11., 8., 12.])
+    oscillator_diverging = pd.Series([30., 25., 40., 28., 45.])
+    bullish = _divergence_series(price, oscillator_diverging, window=3, bullish=True)
+    assert bullish.iloc[3] == 1.0
+    assert bullish.iloc[2] == 0.0  # price(11) is not a new 3-bar low, no divergence regardless of oscillator
+    # Oscillator ALSO makes a new low (confirms the move): no divergence.
+    oscillator_confirming = pd.Series([30., 25., 40., 20., 45.])
+    confirmed = _divergence_series(price, oscillator_confirming, window=3, bullish=True)
+    assert confirmed.iloc[3] == 0.0
+    # Bearish is the mirror image: fresh high not confirmed by the oscillator.
+    price_top = pd.Series([10., 11., 9., 12., 8.])
+    oscillator_top_diverging = pd.Series([70., 75., 60., 72., 55.])
+    bearish = _divergence_series(price_top, oscillator_top_diverging, window=3, bullish=False)
+    assert bearish.iloc[3] == 1.0
+
+
+def test_rsi_and_macd_divergence_indicators_match_recomposed_formula():
+    frame = synthetic_regime_data(500, seed=9)
+    close = frame['close'].astype(float)
+    rsi_bull = IndicatorCache(frame).get(IndicatorSpec('rsi_bull_divergence', period=14))
+    expected_rsi_bull = _divergence_series(close, _rsi_series(close, DIVERGENCE_RSI_PERIOD), 14, True)
+    pd.testing.assert_series_equal(rsi_bull, expected_rsi_bull.astype(float), check_names=False)
+    macd_bear = IndicatorCache(frame).get(IndicatorSpec('macd_bear_divergence', period=20))
+    expected_macd_bear = _divergence_series(close, _macd_histogram_series(close, DIVERGENCE_MACD_SIGNAL_SPAN), 20, False)
+    pd.testing.assert_series_equal(macd_bear, expected_macd_bear.astype(float), check_names=False)
+    assert set(rsi_bull.unique()).issubset({0.0, 1.0})
+    assert set(macd_bear.unique()).issubset({0.0, 1.0})
+
+
+def test_new_indicator_kinds_produce_deterministic_repeatable_output():
+    frame = synthetic_regime_data(250, seed=15)
+    for kind in ('vwap', 'vwap_upper', 'vwap_lower', 'atr_ratio', 'volume_spike',
+                 'macd_histogram', 'rsi_bull_divergence', 'rsi_bear_divergence',
+                 'macd_bull_divergence', 'macd_bear_divergence'):
+        spec = IndicatorSpec(kind, period=12)
+        first = IndicatorCache(frame).get(spec)
+        second = IndicatorCache(frame).get(spec)
+        pd.testing.assert_series_equal(first, second, check_names=False)
+        assert len(first) == len(frame)
+
+
+def test_new_family_strategies_compile_to_aligned_boolean_signals():
+    frame = synthetic_regime_data(800, seed=12)
+    generators = {
+        'volatility_breakout': _volatility_breakout_candidates(),
+        'vwap_reversion': _vwap_reversion_candidates(),
+        'momentum_divergence': _momentum_divergence_candidates(),
+    }
+    for family, generator in generators.items():
+        strategy = next(generator)
+        assert strategy.family == family
+        compiled = compile_strategy(strategy, frame)
+        assert compiled.long_entry.dtype == bool and compiled.short_entry.dtype == bool
+        assert len(compiled.long_entry) == len(compiled.short_entry) == len(compiled.atr) == len(frame)
+
+
+def test_catalog_includes_all_seven_families_with_valid_specs():
+    families = {strategy.family for strategy in islice(generate_candidates(), 200)}
+    assert families == {
+        'ema_rsi_trend', 'donchian_breakout', 'bollinger_mean_reversion', 'momentum_trend',
+        'volatility_breakout', 'vwap_reversion', 'momentum_divergence',
+    }
+    new_family_names = {'volatility_breakout', 'vwap_reversion', 'momentum_divergence'}
+    sample = [s for s in islice(generate_candidates(), 4000) if s.family in new_family_names]
+    assert len(sample) > 100
+    for strategy in sample[:50]:
+        assert strategy_identity(strategy)  # every new-family candidate has a well-formed identity
+
+
+def test_new_family_strategies_reconcile_fast_and_reference_engines():
+    # segment() internally raises RuntimeError("Fast/ledger reconciliation failed") if the
+    # Numba-accelerated engine and the reference ledger ever disagree on trade returns.
+    frame = synthetic_regime_data(4000, seed=21)
+    total_trades = 0
+    for generator in (_volatility_breakout_candidates(), _vwap_reversion_candidates(), _momentum_divergence_candidates()):
+        for strategy in islice(generator, 5):
+            result = factory.segment(frame, strategy, 200, 3800, BacktestConfig())
+            assert result['ledger_reconciled'] is True
+            total_trades += len(result['trades'])
+    assert total_trades > 0  # at least some of these sampled candidates actually traded
+
+
+def test_new_indicator_signals_do_not_look_ahead():
+    original = synthetic_regime_data(600, seed=11)
+    modified = original.copy()
+    cutoff = 450
+    modified.loc[cutoff + 1:, ['open', 'high', 'low', 'close', 'volume']] *= 4.0
+
+    volatility_strategy = next(_volatility_breakout_candidates())
+    divergence_strategy = next(_momentum_divergence_candidates())
+    for strategy in (volatility_strategy, divergence_strategy):
+        first = compile_strategy(strategy, original)
+        second = compile_strategy(strategy, modified)
+        pd.testing.assert_series_equal(first.long_entry.iloc[:cutoff + 1], second.long_entry.iloc[:cutoff + 1])
+        pd.testing.assert_series_equal(first.short_entry.iloc[:cutoff + 1], second.short_entry.iloc[:cutoff + 1])

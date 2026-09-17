@@ -5,6 +5,60 @@ import pandas as pd
 
 from .dsl import IndicatorSpec, Rule
 
+MACD_FAST_SPAN = 12
+MACD_SLOW_SPAN = 26
+DIVERGENCE_RSI_PERIOD = 14
+DIVERGENCE_MACD_SIGNAL_SPAN = 9
+
+
+def _rsi_series(source: pd.Series, period: int) -> pd.Series:
+    delta = source.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+    relative_strength = gain / loss.replace(0.0, np.nan)
+    series = 100.0 - (100.0 / (1.0 + relative_strength))
+    return series.where(loss != 0.0, 100.0)
+
+
+def _atr_series(frame: pd.DataFrame, period: int) -> pd.Series:
+    previous_close = frame["close"].shift(1)
+    true_range = pd.concat(
+        [
+            frame["high"] - frame["low"],
+            (frame["high"] - previous_close).abs(),
+            (frame["low"] - previous_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    return true_range.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
+
+
+def _macd_histogram_series(source: pd.Series, signal_span: int) -> pd.Series:
+    """MACD line minus its own signal line; a zero-crossing is the classic MACD/signal cross."""
+    fast_ema = source.ewm(span=MACD_FAST_SPAN, adjust=False, min_periods=MACD_FAST_SPAN).mean()
+    slow_ema = source.ewm(span=MACD_SLOW_SPAN, adjust=False, min_periods=MACD_SLOW_SPAN).mean()
+    macd_line = fast_ema - slow_ema
+    signal_line = macd_line.ewm(span=signal_span, adjust=False, min_periods=signal_span).mean()
+    return macd_line - signal_line
+
+
+def _divergence_series(price: pd.Series, oscillator: pd.Series, window: int, bullish: bool) -> pd.Series:
+    """Simplified, vectorized divergence proxy over a shared rolling window.
+
+    Bullish: price prints a fresh window-low while the oscillator refuses to confirm
+    a new low (i.e. the oscillator's own low over the window is still above its current
+    reading -- wait, defined precisely below). This trades exact swing-pivot matching
+    for a deterministic, look-ahead-free, fully vectorized approximation of "regular"
+    divergence: price extremity not confirmed by the oscillator over the same window.
+    """
+    price_extreme = price.rolling(window, min_periods=window).min() if bullish else price.rolling(window, min_periods=window).max()
+    oscillator_extreme = oscillator.rolling(window, min_periods=window).min() if bullish else oscillator.rolling(window, min_periods=window).max()
+    if bullish:
+        detected = (price <= price_extreme) & (oscillator > oscillator_extreme)
+    else:
+        detected = (price >= price_extreme) & (oscillator < oscillator_extreme)
+    return detected.astype(float)
+
 
 class IndicatorCache:
     def __init__(self, frame: pd.DataFrame) -> None:
@@ -26,28 +80,9 @@ class IndicatorCache:
             source = self.frame[spec.field].astype(float)
             series = source.rolling(spec.period, min_periods=spec.period).mean()
         elif spec.kind == "rsi":
-            source = self.frame[spec.field].astype(float)
-            delta = source.diff()
-            gain = delta.clip(lower=0).ewm(alpha=1 / spec.period, adjust=False, min_periods=spec.period).mean()
-            loss = (-delta.clip(upper=0)).ewm(alpha=1 / spec.period, adjust=False, min_periods=spec.period).mean()
-            relative_strength = gain / loss.replace(0.0, np.nan)
-            series = 100.0 - (100.0 / (1.0 + relative_strength))
-            series = series.where(loss != 0.0, 100.0)
+            series = _rsi_series(self.frame[spec.field].astype(float), spec.period)
         elif spec.kind == "atr":
-            previous_close = self.frame["close"].shift(1)
-            true_range = pd.concat(
-                [
-                    self.frame["high"] - self.frame["low"],
-                    (self.frame["high"] - previous_close).abs(),
-                    (self.frame["low"] - previous_close).abs(),
-                ],
-                axis=1,
-            ).max(axis=1)
-            series = true_range.ewm(
-                alpha=1 / spec.period,
-                adjust=False,
-                min_periods=spec.period,
-            ).mean()
+            series = _atr_series(self.frame, spec.period)
         elif spec.kind == "roc":
             source = self.frame[spec.field].astype(float)
             series = source.pct_change(spec.period, fill_method=None) * 100.0
@@ -63,6 +98,37 @@ class IndicatorCache:
             series = self.frame["low"].rolling(spec.period, min_periods=spec.period).min()
         elif spec.kind == "volume_sma":
             series = self.frame["volume"].rolling(spec.period, min_periods=spec.period).mean()
+        elif spec.kind in {"vwap", "vwap_upper", "vwap_lower"}:
+            typical_price = (self.frame["high"] + self.frame["low"] + self.frame["close"]) / 3.0
+            volume = self.frame["volume"].astype(float)
+            priced_volume = (typical_price * volume).rolling(spec.period, min_periods=spec.period).sum()
+            volume_total = volume.rolling(spec.period, min_periods=spec.period).sum()
+            vwap = priced_volume / volume_total.replace(0.0, np.nan)
+            if spec.kind == "vwap":
+                series = vwap
+            else:
+                direction = 1.0 if spec.kind == "vwap_upper" else -1.0
+                series = vwap + direction * spec.multiplier * _atr_series(self.frame, spec.period)
+        elif spec.kind == "atr_ratio":
+            # Volatility expansion/contraction: current ATR relative to its own trailing
+            # average over a fixed 5x-longer baseline window.
+            atr = _atr_series(self.frame, spec.period)
+            baseline = atr.rolling(spec.period * 5, min_periods=spec.period * 5).mean()
+            series = atr / baseline.replace(0.0, np.nan)
+        elif spec.kind == "volume_spike":
+            volume = self.frame["volume"].astype(float)
+            baseline = volume.rolling(spec.period, min_periods=spec.period).mean()
+            series = volume / baseline.replace(0.0, np.nan)
+        elif spec.kind == "macd_histogram":
+            series = _macd_histogram_series(self.frame[spec.field].astype(float), spec.period)
+        elif spec.kind in {"rsi_bull_divergence", "rsi_bear_divergence"}:
+            source = self.frame[spec.field].astype(float)
+            oscillator = _rsi_series(source, DIVERGENCE_RSI_PERIOD)
+            series = _divergence_series(source, oscillator, spec.period, spec.kind == "rsi_bull_divergence")
+        elif spec.kind in {"macd_bull_divergence", "macd_bear_divergence"}:
+            source = self.frame[spec.field].astype(float)
+            oscillator = _macd_histogram_series(source, DIVERGENCE_MACD_SIGNAL_SPAN)
+            series = _divergence_series(source, oscillator, spec.period, spec.kind == "macd_bull_divergence")
         else:  # pragma: no cover - guarded by IndicatorSpec
             raise ValueError(f"Unsupported indicator: {spec.kind}")
 

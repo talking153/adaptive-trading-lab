@@ -103,7 +103,8 @@ class ExperimentSpec:
     parameter_space: tuple[tuple[str, tuple], ...] = (
         ("stop_atr_mutation", (1., 1.25, 1.5, 2., 2.5, 3.)),
         ("target_atr_mutation", (.75, 1., 1.5, 2., 3., 4., 5.)),
-        ("families", ("ema_rsi_trend", "donchian_breakout", "bollinger_mean_reversion", "momentum_trend")),
+        ("families", ("ema_rsi_trend", "donchian_breakout", "bollinger_mean_reversion", "momentum_trend",
+                      "volatility_breakout", "vwap_reversion", "momentum_divergence")),
     )
     robustness_filters: tuple[tuple[str, float], ...] = (
         ("positive_period_fraction", .75), ("profitable_neighbor_fraction", .75),
