@@ -55,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
             action.add_argument("--max-total-candidates",type=int)
             action.add_argument("--seed", type=int, default=101)
             action.add_argument("--epoch")
-            action.add_argument("--director", choices=("heuristic", "openai"), default="heuristic")
+            action.add_argument("--director", choices=("heuristic", "openai", "multi_agent_heuristic", "multi_agent_openai"), default="heuristic")
             action.add_argument("--model", default="gpt-6-astra")
         if name == "report":
             action.add_argument("--experiment", required=True)

@@ -79,9 +79,11 @@ class RunStore:
     def plan(self, run_id, spec, *, generations, epoch_id, director="heuristic", model="gpt-6-astra", max_total_candidates=None, intelligence_version=1):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id) or type(generations) is not int or not 1 <= generations <= 10:
             raise ValueError("Run ID must be 1..80 safe characters; generations 1..10")
-        if director not in {"heuristic", "openai"} or not isinstance(model, str) or not model.strip():
+        if director not in {"heuristic", "openai", "multi_agent_heuristic", "multi_agent_openai"} or not isinstance(model, str) or not model.strip():
             raise ValueError("Invalid research director")
         if intelligence_version not in (1,2): raise ValueError("Unknown intelligence contract")
+        if director in {"multi_agent_heuristic", "multi_agent_openai"} and intelligence_version != 2:
+            raise ValueError("Multi-agent directors require the V2 intelligence contract")
         cap=generations*spec.candidate_budget if max_total_candidates is None else max_total_candidates
         if type(cap) is not int or not spec.candidate_budget<=cap<=100_000:
             raise ValueError("Total budget must cover one generation and be <=100,000")
@@ -214,6 +216,7 @@ def execute_run(database, registry_path, run_id, state_path=Path("state/orchestr
                 intelligence=manifest.get("intelligence_version",1)==2
                 if intelligence:
                     from . import research_contract as contract
+                    from . import multi_agent_director
                     report=contract.context_report(store,current)
                 else: report = build_report(store, current)
                 director_key = fingerprint([manifest["director"], manifest["model"], report["report_hash"]])
@@ -221,18 +224,31 @@ def execute_run(database, registry_path, run_id, state_path=Path("state/orchestr
                 if interpretation is None:
                     if spec.software_hash != software_hash():
                         raise ValueError("New interpretation requires matching frozen software; prior execution evidence is unchanged")
-                    if manifest["director"] == "openai":
+                    if manifest["director"] in ("openai", "multi_agent_openai"):
+                        if not intelligence and manifest["director"] == "multi_agent_openai":
+                            raise ValueError("multi_agent_openai requires the V2 intelligence contract")
                         if store.get(current, "director_request_started", director_key):
                             raise ValueError("Prior model request has uncertain outcome; refusing automatic paid retry")
                         if not os.environ.get("OPENAI_API_KEY"):
                             raise ValueError("OPENAI_API_KEY is not configured; choose an explicit heuristic plan or configure it")
                         store.put(current, "director_request_started", {"at": utc_now(), "model": manifest["model"]}, director_key)
-                        options={"schema":contract.schema(),"validator":lambda value,r:value,"instructions":contract.INSTRUCTIONS} if intelligence else {}
                         try:
-                            analysis, receipt = openai_analysis(report, manifest["model"],**options)
+                            if manifest["director"] == "multi_agent_openai":
+                                # One atomic attempt from the caller's perspective, even though it makes
+                                # two real sequential requests internally (Diagnostic, then Hypothesis &
+                                # Search agent) -- the single "director_request_started" marker above
+                                # already protects the whole two-call sequence from an automatic retry.
+                                analysis, receipt = multi_agent_director.openai_multi_agent_analysis(report, manifest["model"])
+                            else:
+                                options={"schema":contract.schema(),"validator":lambda value,r:value,"instructions":contract.INSTRUCTIONS} if intelligence else {}
+                                analysis, receipt = openai_analysis(report, manifest["model"],**options)
                         except ValueError as error:
                             if intelligence: contract.persist_rejection(store,current,getattr(error,"proposal",{"response_unavailable":True}),error)
                             raise
+                    elif manifest["director"] == "multi_agent_heuristic":
+                        if not intelligence:
+                            raise ValueError("multi_agent_heuristic requires the V2 intelligence contract")
+                        analysis, receipt = multi_agent_director.heuristic(report), {"model_called": False, "agents": ["diagnostic", "hypothesis"]}
                     else:
                         analysis, receipt = (contract.heuristic(report) if intelligence else heuristic_analysis(report)), {"model_called": False}
                     try:

@@ -157,6 +157,36 @@ def test_factory_status_complete_when_total_cap_ends_run_before_max_generations(
     assert factory_state["status"] == "complete"
 
 
+def test_multi_agent_heuristic_director_runs_end_to_end_and_proposes_next_generation(tmp_path, monkeypatch):
+    store, spec, frames = setup_experiment(tmp_path)
+    database = tmp_path / "research.sqlite3"
+    monkeypatch.setattr(factory, "fast_backtest_metrics", passing_metrics)
+    runs = RunStore(store)
+    runs.plan("multi-agent-run", spec, generations=2, epoch_id="fixture",
+              director="multi_agent_heuristic", intelligence_version=2)
+    store.close()
+    output = execute_run(database, tmp_path / "unused", "multi-agent-run", tmp_path / "orchestrator.json", frames_override=frames)
+    assert output["state"] == "COMPLETED"
+    assert len(output["experiments"]) == 2  # generation 2 proves the multi-agent proposal passed
+    with sqlite3.connect(database) as conn:
+        (document,) = conn.execute("SELECT document FROM evidence WHERE kind='director_analysis' LIMIT 1").fetchone()
+        analysis = json.loads(document)["analysis"]
+        assert analysis["source"] == "deterministic_rules_not_AI"
+        assert {r["family"] for r in analysis["recommended_search_regions"]} == {
+            "volatility_breakout", "vwap_reversion", "momentum_divergence"}
+
+
+def test_plan_rejects_multi_agent_director_without_v2_intelligence_contract(tmp_path):
+    store, spec, frames = setup_experiment(tmp_path)
+    try:
+        runs = RunStore(store)
+        with pytest.raises(ValueError, match="V2 intelligence contract"):
+            runs.plan("bad-multi-agent", spec, generations=1, epoch_id="fixture",
+                      director="multi_agent_heuristic", intelligence_version=1)
+    finally:
+        store.close()
+
+
 def test_single_worker_os_lock(tmp_path):
     with worker_lock(tmp_path / "research.sqlite3"):
         with pytest.raises(RuntimeError, match="Another"):

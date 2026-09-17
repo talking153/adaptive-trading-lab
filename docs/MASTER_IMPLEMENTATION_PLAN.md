@@ -630,3 +630,91 @@ mapping (`combos` in `aggregate_history`) was not extended for the new
 indicator kinds — purely descriptive analytics, not required by this task.
 `docs/GEMINI_HANDOFF.md` was not refreshed for this catalog expansion and is
 now stale on this point if it is still sent externally.
+
+## Addendum — 2026-09-17: multi-agent V2 director (`multi_agent_director.py`)
+
+Implements Option 2 from the architecture consultation: a two-agent research
+director built strictly on top of `research_contract.py`'s existing V2
+schema/validator/policy-check — no new schema, no relaxed evidence rules.
+New module `src/adaptive_trading_lab/multi_agent_director.py`:
+
+- **Diagnostic Agent** (`diagnostic_agent`): reads `report["diagnostics"]`
+  (per-finalist severity classification) and `report["memory"]` (including
+  `known_dead_regions`); produces FACT-only observations, each citing an
+  exact, size-bounded evidence path. Per-finalist NEAR_MISS/CATASTROPHIC_FAILURE
+  *counts* go into free-text `warnings` rather than a cited evidence path,
+  because `diagnostics.finalists`/the whole `memory` object can exceed the
+  contract schema's 8,000-character string bound on a larger experiment —
+  caught during development (see "Not done" below) and fixed by citing only
+  paths that stay small regardless of finalist count
+  (`diagnostics.unchanged_historical_survivors`, `diagnostics.repeated_patterns`,
+  `memory.known_dead_regions`).
+- **Hypothesis & Search Agent** (`hypothesis_agent`): consumes the Diagnostic
+  Agent's own evidence IDs plus the report; proposes `regions_to_reduce` for
+  any family `known_dead_regions` already flags (weight 0.5, the schema
+  minimum — never zero, never removed), `recommended_search_regions` for the
+  three newest families (`volatility_breakout`, `vwap_reversion`,
+  `momentum_divergence`, weight 2.0, the schema maximum), baseline weight 1.0
+  for everything else, and 1-3 bounded `next_experiments`.
+- `heuristic(report)`: the deterministic `multi_agent_heuristic` path —
+  Diagnostic → Hypothesis → merge → self-validate via `contract.validate()`.
+  Zero cost, no model call, always available. Separate from and does not
+  touch `contract.heuristic()` (`--director heuristic`), which remains the
+  unchanged single-pass zero-cost baseline exactly as before.
+- `openai_multi_agent_analysis(report, model, transport)`: the
+  `multi_agent_openai` path — two REAL sequential OpenAI calls (own narrower
+  JSON schemas: `diagnostic_schema()`/`hypothesis_schema()`, each a strict
+  subset of the full V2 shape), the second seeded with the first call's own
+  validated output as additional context (proven in a test by asserting the
+  diagnostic JSON appears verbatim in the second call's payload — genuine
+  chaining, not two independent calls). Fails closed exactly like the
+  existing single-call `openai_analysis`: missing key, non-`completed`
+  status, refusal, invalid JSON, wrong shape, or invented evidence all abort
+  with nothing executed.
+
+**Orchestrator wiring** (`research_orchestrator.py`) is purely additive: two
+new director values, `multi_agent_heuristic` and `multi_agent_openai`,
+dispatched alongside the existing `heuristic`/`openai` (neither of which was
+modified). Both new values require `intelligence_version=2`, checked at both
+`RunStore.plan()` (fails fast, before consuming any candidate budget) and
+inside `execute_run` (defense in depth). `multi_agent_openai` shares the
+exact same `director_request_started`/`director_analysis` idempotency
+markers as today's single-call path — the whole two-call sequence is one
+atomic, non-auto-retried attempt from the orchestrator's perspective, so no
+change to the no-automatic-paid-retry guarantee was needed. `cli.py`'s
+`--director` choices extended accordingly.
+
+**Verified, not just implemented:**
+
+- 10 new tests: `tests/test_multi_agent_director.py` (8 — evidence grounding
+  and the 8,000-character bound, dead-region reduction/new-family boost with
+  every family kept in [0.5, 2], full V2-contract validation and determinism,
+  `proposals_to_specs` provably cannot change costs/robustness_filters/data,
+  a mocked two-call OpenAI path proving genuine chaining and byte-for-byte
+  equivalence with the deterministic merge modulo `source`, and three
+  fail-closed cases: invented evidence, missing key, malformed shape) plus 2
+  in `tests/test_research_orchestrator.py` (a full synthetic orchestrator run
+  with `director=multi_agent_heuristic` reaching a second generation, and
+  `RunStore.plan()` rejecting a multi-agent director under
+  `intelligence_version=1`). Full suite: **142 passed** (132 + 10 new).
+- Ran two real, small, bounded runs against real frozen `discovery-v2` data
+  with `director=multi_agent_heuristic` (`multi-agent-director-check-01`,
+  budget 128, 2 generations, no paid model call): both generations
+  completed, and the persisted `director_analysis` evidence shows the real
+  proposal reducing `donchian_breakout` (the same real dead region found
+  earlier) to weight 0.5 and boosting all three new families to weight 2.0 —
+  the design working on real evidence, not a synthetic example. Zero
+  survivors, as before; no threshold was touched.
+- Re-ran `research intelligence`; `factory.json`/`orchestrator.json` still
+  agree on `complete`/`COMPLETED` for the new run (confirms the 2026-09-16
+  status fix still holds under the new director paths).
+
+**Not done / explicitly out of scope:** no true third real OpenAI call
+combining both agents' output (a possible "critic" or arbitration agent) —
+the task specified exactly two roles (Diagnostic, Hypothesis & Search); no
+per-sub-call idempotency granularity for `multi_agent_openai` (the whole
+two-call sequence is one atomic attempt, matching the existing single-call
+granularity, deliberately, to avoid a partial-success state where only the
+diagnostic half of a paid attempt is billed and unusable); no live model
+call was made or newly verified — `OPENAI_API_KEY` was never configured in
+this session.
