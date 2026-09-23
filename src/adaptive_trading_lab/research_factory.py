@@ -238,7 +238,7 @@ def _robustness(frame: pd.DataFrame, strategy: StrategySpec, spec: ExperimentSpe
 
 
 def run_experiment(store: ResearchStore, spec: ExperimentSpec, frames: dict[str, pd.DataFrame],
-                   parents: list[dict] | None = None, progress=None) -> dict:
+                   parents: list[dict] | None = None, progress=None, dead_region_families=()) -> dict:
     progress = progress or (lambda state, details: None)
     parents = parents or []
     if tuple(p["candidate_id"] for p in parents) != spec.parent_candidates:
@@ -367,7 +367,7 @@ def run_experiment(store: ResearchStore, spec: ExperimentSpec, frames: dict[str,
     if parent_selection is None:
         if spec.parent_policy == "multiobjective-exposed-v1":
             from .research_director import rank_parents
-            parent_ranked, components = rank_parents(results, by_id, finalists)
+            parent_ranked, components = rank_parents(results, by_id, finalists, dead_region_families=dead_region_families)
             parent_selection = select_diverse(parent_ranked, by_id, prepared, spec, "sanity_pass")
             parent_selection["ranking_policy"] = spec.parent_policy
             parent_selection["selected_components"] = {cid: components[cid] for cid in parent_selection["candidate_ids"]}
@@ -379,6 +379,7 @@ def run_experiment(store: ResearchStore, spec: ExperimentSpec, frames: dict[str,
     observations = {"source": "deterministic_evidence_policy_v1_not_external_AI",
                     "experiment_id": spec.experiment_id, "failure_counts": failure_counts,
                     "parent_selection_basis": spec.parent_policy + "; frozen entry/family diversity; exploratory, not promotion",
+                    "dead_region_families_penalized": sorted(dead_region_families),
                     "hypothesis": "Test neighboring stop/target and holding horizons around training-ranked parents while retaining 50% independent catalog exploration.",
                     "next_seed": spec.seed + 1, "next_parent_ids": [p["candidate_id"] for p in next_parents],
                     "regime_warnings": [{"candidate_id": row["candidate_id"],

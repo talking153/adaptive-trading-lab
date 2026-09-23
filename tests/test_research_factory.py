@@ -359,3 +359,72 @@ def test_new_indicator_signals_do_not_look_ahead():
         second = compile_strategy(strategy, modified)
         pd.testing.assert_series_equal(first.long_entry.iloc[:cutoff + 1], second.long_entry.iloc[:cutoff + 1])
         pd.testing.assert_series_equal(first.short_entry.iloc[:cutoff + 1], second.short_entry.iloc[:cutoff + 1])
+
+
+# ---------------------------------------------------------------------------
+# known_dead_regions integrated into parent selection (research_director.rank_parents,
+# threaded through research_factory.run_experiment's dead_region_families parameter).
+# ---------------------------------------------------------------------------
+
+def test_rank_parents_suppresses_dead_region_family_even_with_the_highest_training_score():
+    from adaptive_trading_lab.research_director import rank_parents, DEAD_REGION_PARENT_PENALTY
+    candidates = {
+        'a': {'strategy': {'long_entry_all': [1], 'short_entry_all': [1], 'family': 'donchian_breakout'}},
+        'b': {'strategy': {'long_entry_all': [1], 'short_entry_all': [1], 'family': 'vwap_reversion'}},
+    }
+    results = [
+        {'candidate_id': 'a', 'metrics': {'profit_factor': 3.0, 'trades': 500, 'max_drawdown': .01, 'total_return': 10.}},
+        {'candidate_id': 'b', 'metrics': {'profit_factor': 1.05, 'trades': 25, 'max_drawdown': .5, 'total_return': .2}},
+    ]
+    # No dead region flagged: the far stronger trainer ('a') legitimately ranks first.
+    ranked, scores = rank_parents(results, candidates, [])
+    assert ranked[0]['candidate_id'] == 'a'
+    assert scores['a']['dead_region_penalty_applied'] is False
+    # 'donchian_breakout' flagged as a known dead region: 'a' is suppressed below the much
+    # weaker trainer 'b', purely because of its family, not its (still high) raw score.
+    ranked, scores = rank_parents(results, candidates, [], dead_region_families={'donchian_breakout'})
+    assert ranked[0]['candidate_id'] == 'b'
+    assert scores['a']['dead_region_penalty_applied'] is True
+    assert scores['b']['dead_region_penalty_applied'] is False
+    assert scores['a']['score'] == pytest.approx(sum(scores['a']['components'].values()) - DEAD_REGION_PARENT_PENALTY)
+    assert scores['a']['components']['training_pf'] > scores['b']['components']['training_pf']  # 'a' truly did train better
+    # A dead_region_families entry that matches no candidate changes nothing.
+    ranked_unaffected, _ = rank_parents(results, candidates, [], dead_region_families={'bollinger_mean_reversion'})
+    assert ranked_unaffected[0]['candidate_id'] == 'a'
+
+
+def test_run_experiment_excludes_dead_region_family_from_next_parents_end_to_end(tmp_path, monkeypatch):
+    store, spec, frames = setup_experiment(tmp_path)
+    # Only ONE parent slot: with two candidates and two slots both would be selected regardless
+    # of ranking, so finalists=1 is required to actually make the ranking order decide inclusion.
+    spec = replace(spec, parent_policy='multiobjective-exposed-v1', finalists=1, max_per_family=1)
+    monkeypatch.setattr(factory, 'fast_backtest_metrics', passing_metrics)
+    try:
+        # Fully controlled two-candidate cohort with IDENTICAL (mocked) training metrics, so
+        # only the dead-region penalty -- not a training-score difference -- can decide which
+        # family becomes a parent.
+        donchian = next(s for s in factory.catalog() if s.family == 'donchian_breakout')
+        vwap = next(s for s in factory.catalog() if s.family == 'vwap_reversion')
+        cohort = {'attempts': [
+            {'candidate_id': 'c0', 'position': 0, 'strategy_id': store.strategy(donchian), 'market': 'BTCUSDT',
+             'strategy': asdict(donchian), 'duplicate': False, 'parent_candidate': None,
+             'ancestry': {'operator': 'seeded_catalog'}},
+            {'candidate_id': 'c1', 'position': 1, 'strategy_id': store.strategy(vwap), 'market': 'BTCUSDT',
+             'strategy': asdict(vwap), 'duplicate': False, 'parent_candidate': None,
+             'ancestry': {'operator': 'seeded_catalog'}},
+        ]}
+        store.freeze(spec)
+        store.put(spec.experiment_id, 'cohort', cohort)
+        result = factory.run_experiment(store, spec, frames, dead_region_families={'donchian_breakout'})
+        assert result['observations']['dead_region_families_penalized'] == ['donchian_breakout']
+        parent_families = {p['strategy']['family'] for p in result['next_parents']}
+        assert 'donchian_breakout' not in parent_families
+        assert 'vwap_reversion' in parent_families
+        components = result['parent_selection']['selected_components']
+        assert all(not c['dead_region_penalty_applied'] for c in components.values())
+    finally:
+        store.close()
+
+
+def passing_metrics(*args):
+    return {'trades': 150, 'total_return': .2, 'profit_factor': 1.3, 'max_drawdown': .1, 'expectancy': .001}

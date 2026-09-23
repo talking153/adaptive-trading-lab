@@ -22,12 +22,26 @@ class InvalidModelProposal(ValueError):
         self.proposal = proposal
 
 
-def rank_parents(results, candidates, finalists):
+DEAD_REGION_PARENT_PENALTY = 10.0  # exceeds the full plausible component-score range (about [-4.8, +6.5]);
+                                    # any non-dead-region candidate always outranks a dead-region one.
+
+
+def rank_parents(results, candidates, finalists, dead_region_families=()):
     """Heuristic research ranking, never a significance test or a promotion rule.
 
     Unknown OOS is zero evidence (not a pass). Discrete weighted components are
     frozen by source hash and policy version, and saved for selected parents.
+
+    `dead_region_families` -- families the compact recent-history memory already
+    flags (research_intelligence.dead_regions) -- get a heavy, fixed score
+    penalty so a training-strong candidate from an already-flagged robustness
+    dead region is unlikely to be chosen as a mutation parent. This is aligned
+    with, not a duplicate of, the director's own reduced-never-zero
+    family_weights: it only discourages MUTATING an existing dead-region
+    candidate, never removes the family from fresh weighted exploration, and
+    a candidate can still be selected if literally nothing else qualifies.
     """
+    dead_region_families = set(dead_region_families)
     evidence = {row["candidate_id"]: row["robustness"] for row in finalists}
     components = {}
     for row in results:
@@ -47,8 +61,11 @@ def rank_parents(results, candidates, finalists):
                      exposed_retention=max(-1., min(1., (base["total_return"] or 0.) / max(.01, abs(m["total_return"])))),
                      exposed_drawdown=-min(1., base["max_drawdown"] if base["max_drawdown"] is not None else 1.),
                      exposed_sample=min(1., base["trades"] / 100))
-        components[cid] = {"components": c, "score": sum(c.values()),
+        dead_region = strategy.get("family") in dead_region_families
+        score = sum(c.values()) - (DEAD_REGION_PARENT_PENALTY if dead_region else 0.)
+        components[cid] = {"components": c, "score": score,
                            "exposed_evidence_available": r is not None,
+                           "dead_region_penalty_applied": dead_region,
                            "retention_warning": "raw return ratio across unequal durations; heuristic only"}
     return sorted(results, key=lambda row: (-components[row["candidate_id"]]["score"], row["candidate_id"])), components
 

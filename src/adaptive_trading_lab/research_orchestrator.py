@@ -210,10 +210,17 @@ def execute_run(database, registry_path, run_id, state_path=Path("state/orchestr
                     raise ValueError("Stored spec cannot be reconstructed exactly")
                 prior = store.get(spec.parent_experiment, "complete") if spec.parent_experiment else None
                 parents = prior["next_parents"] if prior else []
-                result = run_experiment(store, spec, frames, parents, progress=progress)
+                intelligence=manifest.get("intelligence_version",1)==2
+                dead_region_families = ()
+                if intelligence:
+                    from . import research_intelligence
+                    # Recent-history dead regions, computed BEFORE this experiment exists in the
+                    # "complete" evidence table -- keeps the penalty backward-looking only, aligned
+                    # with the director's own family_weights (which see the same prior history).
+                    dead_region_families = {r["family"] for r in research_intelligence.research_memory(store,12)["known_dead_regions"]}
+                result = run_experiment(store, spec, frames, parents, progress=progress, dead_region_families=dead_region_families)
                 consumed+=spec.candidate_budget
                 progress("ANALYZING", {"generation": generation, "execution": "research_only"})
-                intelligence=manifest.get("intelligence_version",1)==2
                 if intelligence:
                     from . import research_contract as contract
                     from . import multi_agent_director
