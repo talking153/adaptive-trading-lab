@@ -53,8 +53,19 @@ owner's OK.
 
 Recorded 2026-11-11.
 
-- **Crypto holdout**: everything from 2026-07-10 09:00 UTC onward is locked.
-  January-July 2026 is already exposed and is not clean out-of-sample.
+- **Crypto holdout**: bars from 2026-07-10 10:00 UTC onward are locked (the
+  frozen discovery epoch ends with the bar opening 09:00 UTC). January-July
+  2026 is already exposed and is not clean out-of-sample.
+  *Correction found in phase 1*: 2026-07-10 to 2026-09-09 05:00 UTC is locked
+  but NOT pristine. Legacy CLI runs on 2026-09-07 screened the first 10,000
+  catalog specs on the full raw file. Only bars from 2026-09-09 06:00 UTC are
+  untouched. The lock records both tiers and holdout results are reported for
+  each; only the pristine tier is clean evidence.
+- **Holdout is one-shot per market**: once a market's holdout is evaluated it
+  can never be evaluated again, for any subject.
+- **Legacy `validation.deflated_sharpe_probability`** is deprecated; the
+  factory uses `factory.stats.deflated_sharpe_ratio` with the global trial
+  count.
 - **Futures holdout**: the most recent 6 months, locked at first download,
   before any backtest touches the data.
 - **IB library**: the official `ibapi`. Give exact install steps at phase 3.
