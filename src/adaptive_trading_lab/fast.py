@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 
-from .backtest import BacktestConfig, PreparedMarket
+from .backtest import BacktestConfig, PreparedMarket, capped_profit_factor
 from .compiler import CompiledStrategy
 from .dsl import StrategySpec
 
@@ -223,7 +223,7 @@ def _metrics_from_returns(returns: np.ndarray, config: BacktestConfig) -> dict[s
         "average_loss": average_loss,
         "reward_risk": average_win / average_loss if average_loss > 0 else 0.0,
         "expectancy": float(returns.mean()) if len(returns) else 0.0,
-        "profit_factor": gross_profit / gross_loss if gross_loss > 0 else 0.0,
+        "profit_factor": capped_profit_factor(gross_profit, gross_loss),
         "trade_sharpe": (
             float(np.sqrt(len(returns)) * returns.mean() / standard_deviation)
             if standard_deviation > 0

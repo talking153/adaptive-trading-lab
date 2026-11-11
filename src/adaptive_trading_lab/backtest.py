@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -37,6 +37,33 @@ class BacktestConfig:
             raise ValueError("Futures mode requires a positive tick_size")
         if self.slippage_ticks < 0:
             raise ValueError("slippage_ticks cannot be negative")
+
+
+PROFIT_FACTOR_CAP = 99.0
+
+
+def capped_profit_factor(gross_profit: float, gross_loss: float) -> float:
+    """Profit factor, with "no losing trades" reported as a finite cap, not 0.
+
+    A cap keeps the value JSON-safe and comparable. It says nothing about sample
+    size: minimum-trade gates, never this number alone, must reject tiny samples.
+    """
+    if gross_loss > 0:
+        return float(min(gross_profit / gross_loss, PROFIT_FACTOR_CAP))
+    return PROFIT_FACTOR_CAP if gross_profit > 0 else 0.0
+
+
+def stressed_costs(config: BacktestConfig, multiplier: float) -> BacktestConfig:
+    """Scale every cost component, in both percentage and per-contract mode."""
+    if multiplier < 1.0:
+        raise ValueError("A cost stress cannot reduce costs")
+    return replace(
+        config,
+        fee_bps=config.fee_bps * multiplier,
+        slippage_bps=config.slippage_bps * multiplier,
+        commission_per_side=config.commission_per_side * multiplier,
+        slippage_ticks=config.slippage_ticks * multiplier,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,7 +292,7 @@ def _metrics(
     reward_risk = average_win / average_loss if average_loss > 0 else 0.0
     gross_profit = float(wins.sum())
     gross_loss = float(abs(losses.sum()))
-    profit_factor = gross_profit / gross_loss if gross_loss > 0 else 0.0
+    profit_factor = capped_profit_factor(gross_profit, gross_loss)
     expectancy = float(returns.mean()) if len(returns) else 0.0
     trade_sharpe = (
         float(np.sqrt(len(returns)) * returns.mean() / returns.std(ddof=1))
