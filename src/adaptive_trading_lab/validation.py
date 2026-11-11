@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from statistics import NormalDist
 from typing import Callable, Iterable
@@ -282,6 +283,17 @@ def deflated_sharpe_probability(
     trial_count: int,
     sharpe_variance: float,
 ) -> float:
+    """DEPRECATED. Use ``factory.stats.deflated_sharpe_ratio`` with the global trial count.
+
+    This legacy version is fed the number of validation finalists (at most 25)
+    as its trial count, not the thousands of candidates that were screened, and
+    it is computed on the same returns that selected the strategy. Its output
+    is therefore inflated and must not be used as evidence.
+    """
+    warnings.warn(
+        "validation.deflated_sharpe_probability is deprecated and overstates significance; "
+        "use adaptive_trading_lab.factory.stats.deflated_sharpe_ratio with the global trial count",
+        DeprecationWarning, stacklevel=2)
     if len(returns) < 3 or trial_count < 1:
         return 0.0
     standard_deviation = float(returns.std(ddof=1))
