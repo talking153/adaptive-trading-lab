@@ -1,0 +1,81 @@
+# Project goal
+
+## What this project is
+
+A **strategy factory**. It generates thousands of candidate strategies, rejects
+almost all of them with strict statistical and robustness tests, and outputs a
+**small portfolio of low-correlation bots with a real edge after costs**.
+
+## Definition of success
+
+**Expected NET profit after all fees.**
+
+Not backtest return. Not the number of bots. Not win rate. A result of zero
+survivors is a valid outcome; a survivor produced by loosening a gate is not.
+
+## Hard constraints
+
+- No live trading code, no real-money order paths. Paper/sim only.
+- No VPS-based order execution logic.
+- Never loosen a gate without showing power / false-positive results.
+- Never hardcode real prop-firm numbers. Every preset value is a PLACEHOLDER
+  marked "verify on the firm's official help center".
+- Only simulate account counts and copy-trading patterns that a ruleset's policy
+  fields allow. Never design around abandoning failed accounts until one passes.
+- Every backtest ever run is counted as a trial.
+- The locked holdout is evaluated once, by a separate logged command.
+- If something is ambiguous, ask the owner instead of guessing.
+
+## Markets
+
+- Primary: MNQ and MES (IB Gateway historical bars, 1m base, read-only).
+- Secondary: BTCUSDT and ETHUSDT.
+
+## Phases
+
+Each phase is finished completely (code, passing tests, small logical commits,
+short report including funnel counts per stage) and then work STOPS for the
+owner's OK.
+
+| Phase | Scope |
+|---|---|
+| 0 | Audit of the existing pipeline. No code changes except this file. |
+| 1 | Anti-overfitting foundation: locked holdout with checksum, global trial counter, Deflated Sharpe Ratio, PBO via CSCV, walk-forward across at least 4 regimes. |
+| 2 | Gate calibration: planted-edge synthetic strategies and zero-edge controls, power and false-positive rate, known intraday strategies as sanity checks. |
+| 3 | Futures data and costs: MNQ/MES 1m bars, continuous contract with roll handling, parquet cache, per-contract commissions and slippage, 2x-cost stress gate. |
+| 4 | Generator upgrade: intraday DSL families, regime and session filters, exit library, cost-ratio rejection, budgeted search, plateau score, near-miss mutation. |
+| 5 | Robustness funnel: parameter perturbation, price noise, Monte Carlo, sibling market, adjacent timeframe, 1m precision; must hold at the 95% level. |
+| 6 | Prop rules and economics: YAML rulesets with policy fields, simulator, Monte Carlo of P(pass), P(payout) and expected net, own-account comparison. |
+| 7 | Portfolio of 3-8 bots: correlation limits, joint whole-day Monte Carlo, rotation test with rank persistence. |
+| 8 | Output and incubation: strategy cards, Pine v6 export with TradersPost alert JSON, parity test, incubation queue, Hebrew dashboard, one final holdout evaluation. |
+
+## Owner decisions on record
+
+Recorded 2026-11-11.
+
+- **Crypto holdout**: everything from 2026-07-10 09:00 UTC onward is locked.
+  January-July 2026 is already exposed and is not clean out-of-sample.
+- **Futures holdout**: the most recent 6 months, locked at first download,
+  before any backtest touches the data.
+- **IB library**: the official `ibapi`. Give exact install steps at phase 3.
+- **Approved dependencies**: `pyarrow`, `pyyaml`, `tzdata`, `ibapi`.
+- **Profit factor with zero losing trades**: treat as infinite but capped
+  (for example 99) and rely on minimum-trade gates. It must not pass on tiny
+  samples.
+- **VWAP identity fix**: after the fix, report how many previously skipped
+  specs now exist. Do not run them on the old exposed crypto data.
+- **Sessions**: `sessions.py` must include a CME holiday and early-close
+  calendar, not only RTH hours.
+- **FOMC and 8:30 ET releases**: a static CSV in `data/calendar/`, with source
+  URLs in a header comment, and a test that fails if the file has no entries
+  for the current year. No external API.
+- **Prop simulator**: must use intrabar equity (from phase 4), not
+  closed-trade equity.
+- **Phase reports**: include funnel counts, i.e. how many candidates reached
+  each stage.
+
+## Engineering rules
+
+Type hints, pytest for every new module, small logical commits. New work lives
+in `src/adaptive_trading_lab/factory/` on branch `factory-v3`. The legacy
+research ledger `state/research.sqlite3` is preserved and not modified.
