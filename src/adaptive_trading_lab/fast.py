@@ -87,6 +87,9 @@ def _backtest_returns(
                     )
                 stop_price = entry_price - side * stop_atr * atr
                 target_price = entry_price + side * target_atr * atr
+                if futures_mode:
+                    stop_price = np.round(stop_price / tick_size) * tick_size
+                    target_price = np.round(target_price / tick_size) * tick_size
                 funding_return = 0.0
                 if stop_price <= 0.0 or target_price <= 0.0:
                     side = 0

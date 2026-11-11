@@ -53,6 +53,11 @@ def capped_profit_factor(gross_profit: float, gross_loss: float) -> float:
     return PROFIT_FACTOR_CAP if gross_profit > 0 else 0.0
 
 
+def round_to_tick(price: float, tick_size: float) -> float:
+    """Nearest valid price on the instrument's tick grid (half-to-even, as NumPy)."""
+    return float(np.round(price / tick_size) * tick_size)
+
+
 def stressed_costs(config: BacktestConfig, multiplier: float) -> BacktestConfig:
     """Scale every cost component, in both percentage and per-contract mode."""
     if multiplier < 1.0:
@@ -157,6 +162,10 @@ def run_backtest(
                 entry_price = _fill_price(raw_entry, is_buy=side == 1, config=settings)
                 stop_price = entry_price - side * spec.stop_atr * atr
                 target_price = entry_price + side * spec.target_atr * atr
+                if settings.point_value is not None:
+                    # An exchange only accepts orders on the tick grid.
+                    stop_price = round_to_tick(stop_price, float(settings.tick_size))
+                    target_price = round_to_tick(target_price, float(settings.tick_size))
                 if stop_price > 0 and target_price > 0:
                     position = _Position(side, index, entry_price, stop_price, target_price)
 
