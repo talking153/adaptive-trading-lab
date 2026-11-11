@@ -85,6 +85,20 @@ Recorded 2026-11-11.
 - **Phase reports**: include funnel counts, i.e. how many candidates reached
   each stage.
 
+Recorded for phase 2 (2026-11-11):
+
+- **Two-layer crypto holdout stays**; each layer is reported separately.
+- **Effective number of trials**: estimated by clustering candidates' return
+  streams and reported next to the raw count. The raw counter is never
+  replaced, and effective N passes nothing until calibration has shown its
+  false-positive rate and the owner has approved it.
+- **Old BTC/ETH data is exhausted for discovery**: calibration and sanity
+  checks only, never a search for new strategies.
+- **Futures trial budget**: MNQ/MES get a per-market trial budget so the new
+  data is not burned by brute-force search.
+- **Regime gate defaults** stay until the owner decides on the calibration
+  results.
+
 ## Engineering rules
 
 Type hints, pytest for every new module, small logical commits. New work lives
