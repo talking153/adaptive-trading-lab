@@ -2,7 +2,8 @@
 
 Each fold re-selects a strategy on its training window only, then trades it,
 frozen, on the following test window. Out-of-sample trades are attributed to
-the causal market regime at their signal bar. A strategy set passes only if its
+the market state of their entry day (see ``market_state``), which is fixed
+before that day starts. A strategy set passes only if its
 out-of-sample evidence spans at least ``min_regimes`` regimes with enough trades
 in each, and is profitable in a sufficient share of them.
 """
@@ -19,6 +20,7 @@ from ..regime import REGIMES, RegimeConfig, classify_regimes
 from .evaluation import WindowResult, evaluate_window
 from .holdout import ResearchFrame, timeframe_delta
 from .ledger import period_returns
+from .market_state import MARKET_STATES, daily_market_states
 from .trials import TrialCounter
 
 
@@ -36,8 +38,14 @@ class WalkForwardConfig:
     # False trades the best-scoring candidate even when its training result is
     # negative: used to evaluate one fixed, pre-specified strategy in every fold.
     require_positive_training: bool = True
+    # "daily_state": market state of the entry day, fixed before the day starts and
+    # independent of the entry signal (owner-approved after the phase 2 calibration).
+    # "bar_signal": the legacy bar-level classifier at the signal bar.
+    regime_model: str = "daily_state"
 
     def __post_init__(self) -> None:
+        if self.regime_model not in {"daily_state", "bar_signal"}:
+            raise ValueError("regime_model must be 'daily_state' or 'bar_signal'")
         if min(self.train_bars, self.test_bars, self.min_folds, self.min_regimes,
                self.min_trades_per_regime) < 1 or min(self.purge_bars, self.warmup_bars,
                                                       self.min_train_trades) < 0:
@@ -90,14 +98,19 @@ class RegimeGate:
     consistency_pass: bool
 
 
-def regime_gate(returns: np.ndarray, regimes: Sequence[str], config: WalkForwardConfig) -> RegimeGate:
-    """Coverage and consistency of trade returns across regimes. 'unknown' never counts."""
+def regime_gate(returns: np.ndarray, regimes: Sequence[str], config: WalkForwardConfig,
+                names: Sequence[str] = ()) -> RegimeGate:
+    """Coverage and consistency of trade returns across regimes. 'unknown' never counts.
+
+    Works with any label set. ``names`` only adds empty rows for regimes that
+    exist in the model but received no trade.
+    """
     returns = np.asarray(returns, dtype=float)
     labels = np.asarray(list(regimes), dtype=object)
     if returns.shape != labels.shape:
         raise ValueError("Every trade needs exactly one regime label")
     evidence: dict[str, RegimeEvidence] = {}
-    for regime in REGIMES:
+    for regime in sorted((set(labels.tolist()) | set(names)) - {"unknown"}):
         values = returns[labels == regime]
         sufficient = len(values) >= config.min_trades_per_regime
         expectancy = float(values.mean()) if len(values) else None
@@ -160,7 +173,12 @@ def walk_forward(data: ResearchFrame, candidates: Sequence[StrategySpec], costs:
     folds = build_folds(len(data.frame), config)
     if not folds:
         raise ValueError("Not enough research data for a single walk-forward fold")
-    regimes = classify_regimes(data.frame, regime_config).to_numpy()
+    if config.regime_model == "daily_state":
+        # The entry day's own label: it was fixed from earlier days before the day began.
+        regimes, lag, names = daily_market_states(data.frame).to_numpy(), 0, MARKET_STATES
+    else:
+        # The bar-level regime known at the signal bar, i.e. the bar before the entry.
+        regimes, lag, names = classify_regimes(data.frame, regime_config).to_numpy(), 1, REGIMES
     compounding = costs.point_value is None
     train_session = counter.session(data.dataset_id, "walk_forward_train")
     test_session = counter.session(data.dataset_id, "walk_forward_test")
@@ -184,8 +202,7 @@ def walk_forward(data: ResearchFrame, candidates: Sequence[StrategySpec], costs:
                                  warmup_bars=config.warmup_bars)
         oos_returns.append(tested.returns)
         oos_exits.append(tested.exit_ns)
-        # The regime known at the signal bar, i.e. the bar before the entry.
-        oos_regimes.extend(str(regimes[index - 1]) for index in tested.entry_index)
+        oos_regimes.extend(str(regimes[index - lag]) for index in tested.entry_index)
         fold_results.append(FoldResult(fold, best[1].name, best[2], best[0], tested.trades,
                                        float(tested.returns.sum())))
     returns = np.concatenate(oos_returns) if oos_returns else np.empty(0)
@@ -194,7 +211,7 @@ def walk_forward(data: ResearchFrame, candidates: Sequence[StrategySpec], costs:
     span_end = int(stamps[folds[-1].test_end - 1]) + int(timeframe_delta(data.timeframe).value)
     daily = period_returns(returns, exits, start_ns=int(stamps[folds[0].test_start]), end_ns=span_end,
                            compounding=compounding)
-    gate = regime_gate(returns, oos_regimes, config)
+    gate = regime_gate(returns, oos_regimes, config, names)
     traded = sum(result.selected is not None for result in fold_results)
     checks = {"enough_folds": len(folds) >= config.min_folds,
               "oos_expectancy_positive": bool(len(returns) and returns.mean() > 0),
