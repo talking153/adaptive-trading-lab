@@ -12,6 +12,9 @@ dependencies = [
   "numba>=0.61,<0.63",
   "numpy>=1.26,<3",
   "pandas>=2.2,<3",
+  "pyarrow>=16",
+  "pyyaml>=6",
+  "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]
