@@ -1,0 +1,77 @@
+"""``adaptive-lab factory ...`` commands. Research and simulation only."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from ..backtest import BacktestConfig
+from .holdout import DEFAULT_LOCK_FILE, holdout_status, load_registry
+from .holdout_eval import evaluate_holdout
+from .store import DEFAULT_DATABASE, FactoryStore
+from .trials import TrialCounter, seed_legacy_trials
+
+ONE_SHOT_PHRASE = "spend-the-holdout"
+
+
+def add_parser(commands: Any) -> None:
+    factory = commands.add_parser("factory", help="Strategy factory v3: holdout lock, trial counter (no trading)")
+    actions = factory.add_subparsers(dest="factory_action", required=True)
+
+    def common(parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--database", type=Path, default=DEFAULT_DATABASE)
+        parser.add_argument("--locks", type=Path, default=DEFAULT_LOCK_FILE)
+
+    common(actions.add_parser("holdout-status", help="Show every holdout lock and whether it was spent"))
+
+    trials = actions.add_parser("trials", help="Show the global trial count per dataset")
+    common(trials)
+    trials.add_argument("--seed-legacy", action="store_true",
+                        help="Carry all legacy BTC/ETH backtests into the counter (idempotent)")
+    trials.add_argument("--research-database", type=Path, default=Path("state/research.sqlite3"))
+    trials.add_argument("--fleet-database", type=Path, default=Path("state/fleet.sqlite3"))
+
+    evaluate = actions.add_parser(
+        "holdout-eval", help="ONE-SHOT, logged evaluation of a frozen subject on the locked holdout")
+    common(evaluate)
+    evaluate.add_argument("--subject", type=Path, required=True, help="JSON: {name, strategies:[{market, strategy}]}")
+    evaluate.add_argument("--data", nargs="+", required=True, metavar="MARKET=CSV")
+    evaluate.add_argument("--timeframe", default="1h")
+    evaluate.add_argument("--fee-bps", type=float, default=5.0)
+    evaluate.add_argument("--slippage-bps", type=float, default=2.0)
+    evaluate.add_argument("--confirm", required=True,
+                          help=f"Must be exactly '{ONE_SHOT_PHRASE}': the holdout can never be evaluated again")
+    evaluate.add_argument("--output", type=Path)
+
+
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    with FactoryStore(args.database) as store:
+        if args.factory_action == "holdout-status":
+            return {"locks": holdout_status(load_registry(args.locks), store)}
+        if args.factory_action == "trials":
+            counter = TrialCounter(store)
+            if args.seed_legacy:
+                seed_legacy_trials(counter, research_database=args.research_database,
+                                   fleet_database=args.fleet_database)
+            return {"trials": {dataset: {"total": total, "sources": counter.breakdown(dataset)}
+                               for dataset, total in counter.datasets().items()}}
+        if args.confirm != ONE_SHOT_PHRASE:
+            raise SystemExit(f"Refusing: --confirm must be exactly '{ONE_SHOT_PHRASE}'. Nothing was evaluated.")
+        frames = {}
+        for item in args.data:
+            market, separator, path = item.partition("=")
+            if not separator or not market or market in frames:
+                raise SystemExit("--data entries must be distinct MARKET=CSV pairs")
+            frames[market] = pd.read_csv(path)
+        subject = json.loads(args.subject.read_text(encoding="utf-8"))
+        result = evaluate_holdout(subject, frames, args.timeframe, load_registry(args.locks), store,
+                                  BacktestConfig(fee_bps=args.fee_bps, slippage_bps=args.slippage_bps),
+                                  command=" ".join(sys.argv))
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        return result

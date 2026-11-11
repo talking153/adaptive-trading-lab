@@ -69,6 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
         if name in {"report", "audit", "benchmark", "intelligence"}:
             action.add_argument("--output", type=Path)
 
+    from .factory.cli import add_parser as add_factory_parser
+    add_factory_parser(commands)
+
     factory = commands.add_parser("research-factory", help="Run/replay bounded immutable research generations, with no trading")
     factory.add_argument("--epoch")
     factory.add_argument("--budget", type=int, default=64)
@@ -316,6 +319,9 @@ def main() -> None:
         if getattr(args, "output", None):
             _publish(args.output, output)
         print(json.dumps(output, indent=2, ensure_ascii=True))
+    elif args.command == "factory":
+        from .factory.cli import run as run_factory_command
+        print(json.dumps(run_factory_command(args), indent=2, ensure_ascii=True))
     elif args.command == "research-factory":
         state = run_factory(registry_path=args.registry, database=args.database, state_path=args.state,
                             epoch_id=args.epoch, budget=args.budget, generations=args.generations, seed=args.seed,
