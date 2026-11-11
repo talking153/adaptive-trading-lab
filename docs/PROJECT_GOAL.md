@@ -99,6 +99,24 @@ Recorded for phase 2 (2026-11-11):
 - **Regime gate defaults** stay until the owner decides on the calibration
   results.
 
+Gate recalibration approved by the owner on 2026-11-12, after the phase 2
+power / false-positive results (`reports/factory-calibration-phase2*.json`):
+
+- **A. DSR variance**: the null sampling variance 1/(T-1) replaces the cohort
+  Sharpe spread. Family-wise false positives stayed <= 0.7%; power rose from
+  2-32% to 13-67%.
+- **B. Effective trial count decides the DSR gate**: threshold clustering at
+  correlation 0.5 (false positives <= 2% in the tested scenarios). The
+  silhouette method was rejected (up to 16-21% false positives). Trials that
+  were never clustered, including all legacy trials, count in full. The raw
+  count and its DSR are always reported.
+- **C. Regime gate**: regimes are daily market states fixed before each day
+  from earlier days only, independent of the entry signal. Thresholds are
+  unchanged (4 regimes, 20 trades each, 75% positive).
+- Result on the end-to-end planted-edge check: survivors went from 0/8 to 8/8
+  for a strong edge and 5/8 for a moderate one, with 0/8 on the zero-edge
+  control.
+
 ## Engineering rules
 
 Type hints, pytest for every new module, small logical commits. New work lives
