@@ -1,0 +1,28 @@
+# Per-contract trading costs for futures backtests.
+#
+# EVERY NUMBER BELOW IS A PLACEHOLDER. Verify each one on the broker's and the
+# exchange's official fee pages before trusting any net result:
+#   https://www.interactivebrokers.com/en/pricing/commissions-futures.php
+#   https://www.cmegroup.com/company/clearing-fees.html
+# Prop-firm accounts charge their own commissions; those belong in the
+# prop_rules rulesets (phase 6), not here.
+#
+# commission_per_side: broker commission + exchange + clearing + regulatory fees,
+#   in USD, per contract, per side.
+# slippage_ticks: assumed adverse fill, in ticks, per side, on top of the bar price.
+# The 2x cost stress gate doubles both.
+version: 1
+verified: false
+instruments:
+  MNQ:
+    commission_per_side: 0.62   # PLACEHOLDER
+    slippage_ticks: 1.0         # PLACEHOLDER
+  MES:
+    commission_per_side: 0.62   # PLACEHOLDER
+    slippage_ticks: 1.0         # PLACEHOLDER
+  NQ:
+    commission_per_side: 2.25   # PLACEHOLDER
+    slippage_ticks: 1.0         # PLACEHOLDER
+  ES:
+    commission_per_side: 2.25   # PLACEHOLDER
+    slippage_ticks: 1.0         # PLACEHOLDER
