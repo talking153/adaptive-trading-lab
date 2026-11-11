@@ -15,6 +15,7 @@ from .regime import RegimeConfig
 
 
 IDENTITY_VERSION = "research-dsl-v2"
+MULTIPLIER_INDICATORS = frozenset({"bollinger_upper", "bollinger_lower", "vwap_upper", "vwap_lower"})
 
 
 def strategy_identity(spec: StrategySpec) -> dict:
@@ -35,7 +36,9 @@ def strategy_identity(spec: StrategySpec) -> dict:
             item["period"] = value.period
         if value.kind not in {"atr", "donchian_high", "donchian_low", "volume_sma"}:
             item["field"] = value.field
-        if value.kind.startswith("bollinger_"):
+        # Every indicator whose value depends on the band multiplier must carry it,
+        # otherwise distinct band widths collapse into one strategy identity.
+        if value.kind in MULTIPLIER_INDICATORS:
             item["multiplier"] = number(value.multiplier)
         return item
 
