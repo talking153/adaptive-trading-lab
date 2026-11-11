@@ -45,6 +45,13 @@ def add_parser(commands: Any) -> None:
                            help="Old, exhausted research data for sanity checks only; every run is counted")
     calibrate.add_argument("--catalog-sample", type=int, default=1_000)
 
+    depth = actions.add_parser(
+        "futures-depth", help="Read-only probe of how far back IB serves futures history (no bulk download)")
+    depth.add_argument("--host", default="127.0.0.1")
+    depth.add_argument("--port", type=int, default=4002)
+    depth.add_argument("--client-id", type=int, default=43)
+    depth.add_argument("--output", type=Path, default=Path("reports/futures-history-depth.json"))
+
     evaluate = actions.add_parser(
         "holdout-eval", help="ONE-SHOT, logged evaluation of a frozen subject on the locked holdout")
     common(evaluate)
@@ -59,6 +66,18 @@ def add_parser(commands: Any) -> None:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
+    if args.factory_action == "futures-depth":
+        from datetime import date
+
+        from .ib_history import IBHistoricalSource, probe_depth
+        source = IBHistoricalSource(args.host, args.port, args.client_id)
+        try:
+            report = probe_depth(source, date.today())
+        finally:
+            source.close()
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
     with FactoryStore(args.database) as store:
         if args.factory_action == "holdout-status":
             return {"locks": holdout_status(load_registry(args.locks), store)}
