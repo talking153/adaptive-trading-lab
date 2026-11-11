@@ -33,8 +33,10 @@ def _backtest_returns(
     commission_per_side: float,
     tick_size: float,
     slippage_ticks: float,
-) -> np.ndarray:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     trade_returns = np.empty(len(open_values), dtype=np.float64)
+    entry_indices = np.empty(len(open_values), dtype=np.int64)
+    exit_indices = np.empty(len(open_values), dtype=np.int64)
     trade_count = 0
     side = 0
     entry_index = 0
@@ -68,6 +70,8 @@ def _backtest_returns(
                         - 2.0 * fee_rate
                         - funding_return
                     )
+                entry_indices[trade_count] = entry_index
+                exit_indices[trade_count] = index
                 trade_count += 1
                 side = 0
                 continue
@@ -132,6 +136,8 @@ def _backtest_returns(
                     - 2.0 * fee_rate
                     - funding_return
                 )
+            entry_indices[trade_count] = entry_index
+            exit_indices[trade_count] = index
             trade_count += 1
             side = 0
 
@@ -149,9 +155,11 @@ def _backtest_returns(
                 - 2.0 * fee_rate
                 - funding_return
             )
+        entry_indices[trade_count] = entry_index
+        exit_indices[trade_count] = len(open_values) - 1
         trade_count += 1
 
-    return trade_returns[:trade_count]
+    return trade_returns[:trade_count], entry_indices[:trade_count], exit_indices[:trade_count]
 
 
 def fast_backtest_metrics(
@@ -170,6 +178,16 @@ def fast_backtest_returns(
     compiled: CompiledStrategy,
     config: BacktestConfig,
 ) -> np.ndarray:
+    return fast_backtest_trades(market, strategy, compiled, config)[0]
+
+
+def fast_backtest_trades(
+    market: PreparedMarket,
+    strategy: StrategySpec,
+    compiled: CompiledStrategy,
+    config: BacktestConfig,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Net trade returns with the bar index of every entry and exit."""
     funding_values = (
         market.funding_rate
         if market.funding_rate is not None
