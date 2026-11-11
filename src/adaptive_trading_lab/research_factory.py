@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .backtest import BacktestConfig, prepare_market, run_backtest
+from .backtest import BacktestConfig, prepare_market, run_backtest, stressed_costs
 from .compiler import CompiledStrategy, compile_strategy
 from .dsl import StrategySpec
 from .fast import fast_backtest_metrics, fast_backtest_returns
@@ -192,8 +192,7 @@ def _robustness(frame: pd.DataFrame, strategy: StrategySpec, spec: ExperimentSpe
         lo, hi = start + fold * width, start + (fold + 1) * width
         for mode, costs, delay in (
             ("base", spec.costs, 0),
-            ("double_cost", replace(spec.costs, fee_bps=spec.costs.fee_bps * 2,
-                                    slippage_bps=spec.costs.slippage_bps * 2), 0),
+            ("double_cost", stressed_costs(spec.costs, 2.0), 0),
             ("delay_one_bar", spec.costs, 1),
         ):
             folds.append({"fold": fold, "mode": mode, **evaluate(strategy, lo, hi, costs, delay)})

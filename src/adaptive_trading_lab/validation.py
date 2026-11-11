@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .backtest import BacktestConfig, prepare_market
+from .backtest import stressed_costs as stress_costs
 from .compiler import CompiledStrategy, compile_strategy
 from .data import validate_ohlcv
 from .dsl import StrategySpec
@@ -162,19 +163,7 @@ def walk_forward_validate(
         if not finalists:
             raise ValueError("Candidate factory produced no strategies")
 
-        stressed_costs = BacktestConfig(
-            starting_equity=costs.starting_equity,
-            allocation=costs.allocation,
-            fee_bps=costs.fee_bps * settings.stress_cost_multiplier,
-            slippage_bps=costs.slippage_bps * settings.stress_cost_multiplier,
-            point_value=costs.point_value,
-            contracts=costs.contracts,
-            commission_per_side=(
-                costs.commission_per_side * settings.stress_cost_multiplier
-            ),
-            tick_size=costs.tick_size,
-            slippage_ticks=costs.slippage_ticks * settings.stress_cost_multiplier,
-        )
+        stressed_costs = stress_costs(costs, settings.stress_cost_multiplier)
         validation_rows: list[
             tuple[float, SearchResult, dict[str, float], dict[str, float], np.ndarray]
         ] = []
