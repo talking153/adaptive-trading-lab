@@ -1,0 +1,22 @@
+{
+  "checksum": "7b0fb1d0c4b7fdc325597bbd0a6d6a9d2cde319c4647ddae3ef44651516a7106",
+  "locks": [
+    {
+      "end_utc": null,
+      "locked_at": "2026-11-11T00:00:00+00:00",
+      "market": "BTCUSDT",
+      "note": "Crypto holdout chosen by the owner on 2026-11-11. Bars from 2026-07-10 10:00 UTC are locked (the frozen discovery epoch ends with the bar opening 09:00 UTC). CAVEAT: 2026-07-10 10:00 to 2026-09-09 05:00 UTC is NOT pristine: legacy CLI runs on 2026-09-07 screened the first 10,000 catalog specs on the full raw file (screen), and on the file minus its last 720 bars (cross-screen, regime-screen). Only bars from pristine_from_utc onward were never downloaded or backtested by this project.",
+      "pristine_from_utc": "2026-09-09T06:00:00+00:00",
+      "start_utc": "2026-07-10T10:00:00+00:00"
+    },
+    {
+      "end_utc": null,
+      "locked_at": "2026-11-11T00:00:00+00:00",
+      "market": "ETHUSDT",
+      "note": "Crypto holdout chosen by the owner on 2026-11-11. Bars from 2026-07-10 10:00 UTC are locked (the frozen discovery epoch ends with the bar opening 09:00 UTC). CAVEAT: 2026-07-10 10:00 to 2026-09-09 05:00 UTC is NOT pristine: legacy CLI runs on 2026-09-07 screened the first 10,000 catalog specs on the full raw file (screen), and on the file minus its last 720 bars (cross-screen, regime-screen). Only bars from pristine_from_utc onward were never downloaded or backtested by this project.",
+      "pristine_from_utc": "2026-09-09T06:00:00+00:00",
+      "start_utc": "2026-07-10T10:00:00+00:00"
+    }
+  ],
+  "version": 1
+}
