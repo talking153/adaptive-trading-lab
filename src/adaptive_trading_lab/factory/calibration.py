@@ -28,9 +28,11 @@ import pandas as pd
 from ..backtest import BacktestConfig
 from ..data import validate_ohlcv
 from ..dsl import IndicatorSpec, Rule, StrategySpec
+from ..fleet_models import fingerprint
 from ..regime import REGIMES
+from ..research_models import strategy_identity
 from ..search import generate_candidates
-from .effective_trials import cluster_returns, dsr_side_by_side
+from .effective_trials import cluster_returns
 from .evaluation import evaluate_window
 from .gates import GATE_ORDER, GateConfig, evaluate_gates
 from .holdout import HoldoutLock, HoldoutRegistry, ResearchFrame, research_view, timeframe_delta
@@ -298,15 +300,35 @@ def _daily_sharpe(daily: np.ndarray) -> float:
     return float(daily.mean() / deviation) if deviation > 0 else 0.0
 
 
+def register_cohort(data: ResearchFrame, candidates: Sequence[StrategySpec], matrix: np.ndarray,
+                    counter: TrialCounter, raw_before: int, *, min_correlation: float = 0.5
+                    ) -> tuple[int, int, int]:
+    """Cluster a cohort's return streams and record how many independent trials it really was.
+
+    Every backtest counted since ``raw_before`` re-ran one of these candidates,
+    so all of them are covered by the cohort's cluster count. Returns the
+    dataset's (raw trial count, global effective trial count, cohort clusters).
+    """
+    raw_trials = counter.count(data.dataset_id)
+    covered = raw_trials - raw_before
+    clusters = cluster_returns(matrix, method="threshold", min_correlation=min_correlation).clusters
+    cohort_id = fingerprint([[strategy_identity(spec) for spec in candidates], raw_before, covered])
+    counter.register_cohort(data.dataset_id, cohort_id, covered_raw=covered, effective=min(clusters, covered),
+                            detail=f"threshold clustering, min_correlation={min_correlation}, "
+                                   f"{len(candidates)} candidates")
+    return raw_trials, counter.effective_count(data.dataset_id), clusters
+
+
 def run_pipeline(data: ResearchFrame, candidates: Sequence[StrategySpec], costs: BacktestConfig,
                  store: FactoryStore, config: WalkForwardConfig, *, gate_config: GateConfig | None = None,
                  pbo_blocks: int = 10) -> dict[str, Any]:
     """Walk-forward, cohort statistics and every stream-level gate, with a funnel."""
     counter = TrialCounter(store)
+    raw_before = counter.count(data.dataset_id)
     report = walk_forward(data, candidates, costs, counter, config)
     first, last = report.folds[0].fold.test_start, report.folds[-1].fold.test_end
     matrix = cohort_matrix(data, candidates, costs, counter, first, last, source="cohort_matrix")
-    raw_trials = counter.count(data.dataset_id)
+    raw_trials, effective_trials, clusters = register_cohort(data, candidates, matrix, counter, raw_before)
     stamps = data.frame["timestamp"].astype("int64").to_numpy()
     days = period_index(report.oos_exit_ns, start_ns=int(stamps[first]))
     spreads = matrix.std(axis=0, ddof=1)
@@ -314,9 +336,8 @@ def run_pipeline(data: ResearchFrame, candidates: Sequence[StrategySpec], costs:
         sharpes = np.where(spreads > 0, matrix.mean(axis=0) / spreads, 0.0)
     daily = report.daily_returns
     gates = evaluate_gates(report.oos_returns, days, report.oos_regimes, daily,
-                           extra_cost_per_trade=_round_trip_cost(costs), trial_count=raw_trials,
-                           trial_sharpes=sharpes, config=gate_config)
-    comparison = dsr_side_by_side(daily, raw_trials=raw_trials, cohort=matrix)
+                           extra_cost_per_trade=_round_trip_cost(costs), trial_count=effective_trials,
+                           raw_trial_count=raw_trials, config=gate_config)
     pbo = probability_of_backtest_overfitting(matrix, blocks=pbo_blocks)
     selected = [fold.selected for fold in report.folds if fold.selected]
     checks = dict(gates.checks)
@@ -327,12 +348,12 @@ def run_pipeline(data: ResearchFrame, candidates: Sequence[StrategySpec], costs:
         "oos_daily_sharpe": _daily_sharpe(daily),
         "checks": checks, "passed": all(checks.values()),
         "first_failing_gate": gates.first_failure,
-        "dsr_raw": comparison.raw.probability, "dsr_effective": comparison.effective.probability,
-        "dsr_raw_null_variance": deflated_sharpe_ratio(
-            daily, trial_count=raw_trials, null_variance_only=True).probability,
-        "dsr_effective_null_variance": deflated_sharpe_ratio(
-            daily, trial_count=comparison.effective_trials, null_variance_only=True).probability,
-        "raw_trials": raw_trials, "effective_trials": comparison.effective_trials,
+        # The effective-N DSR decides the gate; the raw-N DSR is reported beside it.
+        "dsr_effective": gates.dsr.probability, "dsr_raw": gates.dsr_raw.probability,
+        # The pre-calibration default (cohort Sharpe spread), kept for comparison only.
+        "dsr_raw_cohort_variance": deflated_sharpe_ratio(
+            daily, trial_count=raw_trials, trial_sharpes=sharpes, null_variance_only=False).probability,
+        "raw_trials": raw_trials, "effective_trials": effective_trials, "cohort_clusters": clusters,
         "pbo": pbo.pbo,
         "regimes": {name: {"trades": item.trades, "expectancy": item.expectancy}
                     for name, item in report.regime_gate.regimes.items()},
@@ -379,27 +400,27 @@ def known_strategy_checks(data: ResearchFrame, store: FactoryStore, costs: Backt
     settings = config or WalkForwardConfig(train_bars=4_000, test_bars=1_500, min_train_trades=0,
                                            require_positive_training=False)
     cohort = known_strategies()
+    counter = TrialCounter(store)
+    raw_before = counter.count(data.dataset_id)
+    reports = [walk_forward(data, (strategy,), costs, counter, settings) for strategy in cohort]
+    first, last = reports[0].folds[0].fold.test_start, reports[0].folds[-1].fold.test_end
+    stamps = data.frame["timestamp"].astype("int64").to_numpy()
+    matrix = cohort_matrix(data, cohort, costs, counter, first, last, source="known_strategy_cohort")
+    raw_trials, effective_trials, _ = register_cohort(data, cohort, matrix, counter, raw_before)
     rows = []
-    for strategy in cohort:
-        counter = TrialCounter(store)
-        report = walk_forward(data, (strategy,), costs, counter, settings)
-        first, last = report.folds[0].fold.test_start, report.folds[-1].fold.test_end
-        stamps = data.frame["timestamp"].astype("int64").to_numpy()
-        matrix = cohort_matrix(data, cohort, costs, counter, first, last, source="known_strategy_cohort")
-        raw_trials = counter.count(data.dataset_id)
+    for strategy, report in zip(cohort, reports):
         daily = report.daily_returns
         gates = evaluate_gates(report.oos_returns, period_index(report.oos_exit_ns, start_ns=int(stamps[first])),
                                report.oos_regimes, daily, extra_cost_per_trade=_round_trip_cost(costs),
-                               trial_count=raw_trials)
-        comparison = dsr_side_by_side(daily, raw_trials=raw_trials, cohort=matrix)
+                               trial_count=effective_trials, raw_trial_count=raw_trials)
         rows.append({"dataset": data.dataset_id, "strategy": strategy.name, "folds": len(report.folds),
                      "oos_trades": int(len(report.oos_returns)),
                      "oos_total_return": float(report.oos_returns.sum()),
                      "oos_annual_sharpe": _daily_sharpe(daily) * math.sqrt(365.0),
                      "checks": dict(gates.checks), "first_failing_gate": gates.first_failure,
                      "dsr_no_deflation": deflated_sharpe_ratio(daily, trial_count=1).probability,
-                     "dsr_raw": comparison.raw.probability, "raw_trials": raw_trials,
-                     "dsr_effective_cohort_of_3": comparison.effective.probability,
+                     "dsr_raw": gates.dsr_raw.probability, "raw_trials": raw_trials,
+                     "dsr_effective": gates.dsr.probability, "effective_trials": effective_trials,
                      "regimes": {name: {"trades": item.trades, "expectancy": item.expectancy}
                                  for name, item in report.regime_gate.regimes.items()}})
     return rows

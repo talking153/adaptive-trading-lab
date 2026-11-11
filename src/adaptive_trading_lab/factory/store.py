@@ -25,8 +25,14 @@ CREATE TABLE IF NOT EXISTS trial_events(
 CREATE UNIQUE INDEX IF NOT EXISTS trial_events_one_seed_per_source
     ON trial_events(dataset_id, source) WHERE source LIKE 'legacy_%';
 CREATE INDEX IF NOT EXISTS trial_events_dataset ON trial_events(dataset_id);
+CREATE TABLE IF NOT EXISTS trial_cohorts(
+    dataset_id TEXT NOT NULL, cohort_id TEXT NOT NULL,
+    covered_raw INTEGER NOT NULL CHECK(covered_raw > 0),
+    effective INTEGER NOT NULL CHECK(effective > 0 AND effective <= covered_raw),
+    detail TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(dataset_id, cohort_id));
 """
-_TABLES = ("holdout_locks", "holdout_evaluations", "holdout_results", "holdout_access_log", "trial_events")
+_TABLES = ("holdout_locks", "holdout_evaluations", "holdout_results", "holdout_access_log", "trial_events",
+           "trial_cohorts")
 
 
 def utc_now() -> str:

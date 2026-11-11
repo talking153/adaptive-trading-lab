@@ -1,8 +1,10 @@
 """The stream-level gate set: every gate that can be decided from a strategy's net trade ledger.
 
 Thresholds are the existing ones (legacy robustness filters, DSR 0.95, regime
-gate defaults). They are defaults under calibration, not tuned values: do not
-change one without power / false-positive numbers from ``calibration``.
+gate defaults). Do not change one without power / false-positive numbers from
+``calibration``. Changes made after the phase 2 calibration, each approved by
+the owner: DSR uses the null sampling variance, the DSR gate is decided by the
+effective trial count, and regimes are daily market states.
 
 Gates that need prices rather than a trade ledger (delayed entry, parameter
 neighborhood) and the cohort-level PBO are evaluated elsewhere.
@@ -34,7 +36,8 @@ class GateConfig:
 @dataclass(frozen=True, slots=True)
 class GateResult:
     checks: dict[str, bool]
-    dsr: DSRResult
+    dsr: DSRResult        # with the deciding (effective) trial count
+    dsr_raw: DSRResult    # with the raw trial count; reported, never deciding
 
     @property
     def passed(self) -> bool:
@@ -47,7 +50,7 @@ class GateResult:
 
 def evaluate_gates(trade_returns: np.ndarray, trade_period: np.ndarray, regimes: Sequence[str],
                    period_returns: np.ndarray, *, extra_cost_per_trade: float, trial_count: int,
-                   trial_sharpes: Sequence[float] | None = None,
+                   raw_trial_count: int | None = None,
                    config: GateConfig | None = None) -> GateResult:
     """Decide every stream-level gate.
 
@@ -55,6 +58,11 @@ def evaluate_gates(trade_returns: np.ndarray, trade_period: np.ndarray, regimes:
     doubling of costs removes from each trade. ``trade_period`` is the index of
     the period (day) each trade closes in and ``period_returns`` the evenly
     spaced return stream DSR is computed on.
+
+    ``trial_count`` decides the DSR gate: the dataset's global EFFECTIVE trial
+    count (``TrialCounter.effective_count``). ``raw_trial_count`` is the raw
+    global count; its DSR is always computed and reported next to the deciding
+    one, never used to pass or fail.
     """
     settings = config or GateConfig()
     returns = np.asarray(trade_returns, dtype=float)
@@ -69,7 +77,9 @@ def evaluate_gates(trade_returns: np.ndarray, trade_period: np.ndarray, regimes:
     block_totals = np.bincount(block, weights=returns, minlength=settings.periods)
     gains = np.sort(returns[returns > 0])[::-1]
     regime = regime_gate(returns, regimes, settings.regime)
-    dsr = deflated_sharpe_ratio(stream, trial_count=trial_count, trial_sharpes=trial_sharpes)
+    dsr = deflated_sharpe_ratio(stream, trial_count=trial_count)
+    dsr_raw = (dsr if raw_trial_count is None or raw_trial_count == trial_count
+               else deflated_sharpe_ratio(stream, trial_count=raw_trial_count))
     checks = {
         "sample_size": len(returns) >= settings.minimum_trades,
         "net_positive": bool(len(returns) and returns.sum() > 0),
@@ -81,4 +91,4 @@ def evaluate_gates(trade_returns: np.ndarray, trade_period: np.ndarray, regimes:
         "regime_consistency": regime.consistency_pass,
         "dsr": dsr.probability is not None and dsr.probability >= settings.dsr_probability,
     }
-    return GateResult(checks, dsr)
+    return GateResult(checks, dsr, dsr_raw)

@@ -58,8 +58,8 @@ def run_calibration(store: FactoryStore, registry: HoldoutRegistry | None, frame
                 "mean_planted_selection_share": float(np.mean([run["planted_family_selection_share"] for run in runs])),
                 "mean_pbo": float(np.mean([run["pbo"] for run in runs])),
                 "share_pbo_below_0.2": float(np.mean([run["pbo"] < 0.2 for run in runs])),
-                "share_dsr_pass": {key: share(key) for key in ("dsr_raw", "dsr_raw_null_variance",
-                                                               "dsr_effective", "dsr_effective_null_variance")},
+                "share_dsr_pass": {key: share(key) for key in ("dsr_effective", "dsr_raw",
+                                                               "dsr_raw_cohort_variance")},
                 "mean_raw_trials": float(np.mean([run["raw_trials"] for run in runs])),
                 "mean_effective_trials": float(np.mean([run["effective_trials"] for run in runs])),
                 "gate_failure_share": {name: count / len(runs) for name, count in sorted(failures.items())},
@@ -77,10 +77,13 @@ def run_calibration(store: FactoryStore, registry: HoldoutRegistry | None, frame
         views = {market: research_view(frame, market, "1h", registry, store) for market, frame in sorted(frames.items())}
         for view in views.values():
             real["known_strategies"] += known_strategy_checks(view, store, costs)
-        first = next(iter(views.values()))
-        real["catalog_effective_trials"] = catalog_effective_trials(first, store, costs,
-                                                                    sample=catalog_sample, seed=seed)
-        real["trials_after"] = {view.dataset_id: counter.count(view.dataset_id) for view in views.values()}
+        if catalog_sample > 0:   # 0 skips it: the sample burns that many trials on real data
+            first = next(iter(views.values()))
+            real["catalog_effective_trials"] = catalog_effective_trials(first, store, costs,
+                                                                        sample=catalog_sample, seed=seed)
+        real["trials_after"] = {view.dataset_id: {"raw": counter.count(view.dataset_id),
+                                                  "effective": counter.effective_count(view.dataset_id)}
+                                for view in views.values()}
 
     budget = {"independent_trials_affordable": budget_table((1.5, 2.5, 3.5, 4.5, 9.5), (1.5, 2.0, 2.5, 3.0)),
               "required_sharpe_by_trials": [

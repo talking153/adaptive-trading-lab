@@ -57,6 +57,43 @@ class TrialCounter:
     def session(self, dataset_id: str, source: str) -> TrialSession:
         return TrialSession(self, dataset_id, source)
 
+    # ---- effective (independent) trials -------------------------------------------------
+    def covered(self, dataset_id: str) -> int:
+        row = self.store.connection.execute(
+            "SELECT COALESCE(SUM(covered_raw), 0) FROM trial_cohorts WHERE dataset_id=?", (dataset_id,)).fetchone()
+        return int(row[0])
+
+    def register_cohort(self, dataset_id: str, cohort_id: str, *, covered_raw: int, effective: int,
+                        detail: str = "") -> None:
+        """Declare that ``covered_raw`` already-counted trials are only ``effective`` independent ones.
+
+        Only trials whose return streams were clustered can be covered. A cohort
+        can never cover more raw trials than exist uncovered, and a registration
+        is permanent. Registering the same cohort twice is refused.
+        """
+        if type(covered_raw) is not int or type(effective) is not int or not 1 <= effective <= covered_raw:
+            raise ValueError("Require integers with 1 <= effective <= covered_raw")
+        if not cohort_id:
+            raise ValueError("A cohort needs an id")
+        if self.covered(dataset_id) + covered_raw > self.count(dataset_id):
+            raise ValueError("A cohort cannot cover more raw trials than were counted and are still uncovered")
+        self.store.connection.execute(
+            "INSERT INTO trial_cohorts VALUES (?,?,?,?,?,?)",
+            (dataset_id, cohort_id, covered_raw, effective, detail, utc_now()))
+        self.store.connection.commit()
+
+    def effective_count(self, dataset_id: str) -> int:
+        """Global effective trial count: clustered cohorts by their cluster count, everything else raw.
+
+        Cluster counts of different cohorts are summed, which over-counts ideas
+        shared between cohorts. Trials never clustered (all legacy trials) count
+        in full. Both choices err toward a higher, more conservative number.
+        """
+        row = self.store.connection.execute(
+            "SELECT COALESCE(SUM(covered_raw), 0), COALESCE(SUM(effective), 0) FROM trial_cohorts "
+            "WHERE dataset_id=?", (dataset_id,)).fetchone()
+        return self.count(dataset_id) - int(row[0]) + int(row[1])
+
 
 class TrialSession:
     """Runs backtests for one dataset and one purpose, counting each one first."""

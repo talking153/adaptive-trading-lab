@@ -148,20 +148,18 @@ def test_pipeline_finds_a_strong_planted_edge_and_reports_a_funnel(tmp_path: Pat
     # Trend-following decoys also profit from a breakout drift, so they may win a fold.
     assert strong["planted_family_selection_share"] >= 0.6 and strong["oos_total_return"] > 0
     assert strong["pbo"] < 0.1 and strong["oos_daily_sharpe"] > 0.3
-    assert strong["dsr_raw_null_variance"] > 0.95
-    assert strong["dsr_effective"] >= strong["dsr_raw"]
-    assert strong["dsr_raw_null_variance"] >= strong["dsr_raw"]
-    # Whatever stops this obviously real edge must be one of the gates under calibration.
-    failed = {name for name, ok in strong["checks"].items() if not ok}
-    assert failed <= {"regime_coverage", "regime_consistency", "dsr"}
+    # The effective count decides; the raw count and the old cohort-variance DSR are reported beside it.
+    assert strong["dsr_effective"] > 0.95 and strong["checks"]["dsr"]
+    assert strong["dsr_effective"] >= strong["dsr_raw"] >= strong["dsr_raw_cohort_variance"]
+    assert strong["dsr_raw_cohort_variance"] < 0.95        # the pre-calibration default missed this edge
     funnel = strong["funnel"]
     assert funnel["candidates"] == 44 and funnel["folds"] == 5 == funnel["folds_with_selection"]
-    # 5 folds x 44 training runs + 5 test runs + 44 cohort-matrix runs.
+    # 5 folds x 44 training runs + 5 test runs + 44 cohort-matrix runs, all covered by one cohort.
     assert strong["raw_trials"] == 5 * 44 + 5 + 44
-    assert 1 <= strong["effective_trials"] <= 44
+    assert strong["effective_trials"] == strong["cohort_clusters"] and 1 <= strong["cohort_clusters"] <= 44
     control = planted_breakout_pipeline(drift_per_bar=0.0, seed=11, directory=tmp_path, bars=7_100, config=config)
     assert not control["passed"] and control["oos_total_return"] < strong["oos_total_return"]
-    assert control["dsr_raw_null_variance"] < 0.5
+    assert control["dsr_effective"] < 0.5 and not control["checks"]["dsr"]
 
 
 # ------------------------------------------------------------------ real-data helpers, on synthetic data
