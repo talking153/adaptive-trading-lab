@@ -33,6 +33,9 @@ class WalkForwardConfig:
     min_regimes: int = 4
     min_trades_per_regime: int = 20
     min_positive_regime_fraction: float = 0.75
+    # False trades the best-scoring candidate even when its training result is
+    # negative: used to evaluate one fixed, pre-specified strategy in every fold.
+    require_positive_training: bool = True
 
     def __post_init__(self) -> None:
         if min(self.train_bars, self.test_bars, self.min_folds, self.min_regimes,
@@ -135,13 +138,13 @@ class WalkForwardReport:
         return all(self.checks.values())
 
 
-def _train_score(result: WindowResult, minimum_trades: int) -> float | None:
+def _train_score(result: WindowResult, minimum_trades: int, require_positive: bool = True) -> float | None:
     """t-statistic of the mean trade return; None when the sample is ineligible."""
     if result.trades < max(2, minimum_trades):
         return None
     deviation = float(result.returns.std(ddof=1))
     mean = float(result.returns.mean())
-    if deviation <= 0 or mean <= 0:
+    if deviation <= 0 or (require_positive and mean <= 0):
         return None
     return mean / deviation * float(np.sqrt(result.trades))
 
@@ -170,7 +173,7 @@ def walk_forward(data: ResearchFrame, candidates: Sequence[StrategySpec], costs:
         for strategy in candidates:
             trained = evaluate_window(data, strategy, fold.train_start, fold.train_end, costs,
                                       train_session, warmup_bars=config.warmup_bars)
-            score = _train_score(trained, config.min_train_trades)
+            score = _train_score(trained, config.min_train_trades, config.require_positive_training)
             if score is not None and (best is None or score > best[0]):
                 best = (score, strategy, trained.trades)
         if best is None:

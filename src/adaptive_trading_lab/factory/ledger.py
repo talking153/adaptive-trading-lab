@@ -10,6 +10,13 @@ import numpy as np
 import pandas as pd
 
 
+def period_index(exit_ns: np.ndarray, *, start_ns: int, period: str = "1D") -> np.ndarray:
+    """Index of the UTC-aligned period each exit falls in, counted from the period containing ``start_ns``."""
+    width = int(pd.Timedelta(period).value)
+    origin = (int(start_ns) // width) * width
+    return (np.asarray(exit_ns, dtype=np.int64) - origin) // width
+
+
 def period_returns(returns: np.ndarray, exit_ns: np.ndarray, *, start_ns: int, end_ns: int,
                    period: str = "1D", compounding: bool = True) -> np.ndarray:
     """Period returns over ``[start_ns, end_ns)``, aligned to UTC period boundaries.
@@ -28,7 +35,7 @@ def period_returns(returns: np.ndarray, exit_ns: np.ndarray, *, start_ns: int, e
     periods = int(-(-(int(end_ns) - origin) // width))
     if len(exit_ns) and (exit_ns.min() < start_ns or exit_ns.max() >= end_ns):
         raise ValueError("A trade exit lies outside the requested time range")
-    bucket = (exit_ns - origin) // width
+    bucket = period_index(exit_ns, start_ns=start_ns, period=period)
     if compounding:
         if (returns <= -1.0).any():
             raise ValueError("A trade return of -100% or worse cannot be compounded")

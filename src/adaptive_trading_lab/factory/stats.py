@@ -81,7 +81,7 @@ class DSRResult:
 
 def deflated_sharpe_ratio(returns: np.ndarray, *, trial_count: int,
                           trial_sharpes: Sequence[float] | None = None,
-                          min_samples: int = 60) -> DSRResult:
+                          min_samples: int = 60, null_variance_only: bool = False) -> DSRResult:
     """Probability that the true Sharpe exceeds the best Sharpe luck alone would produce.
 
     ``returns`` are equally spaced period returns (see ``ledger.period_returns``).
@@ -90,6 +90,12 @@ def deflated_sharpe_ratio(returns: np.ndarray, *, trial_count: int,
     known (usually the current cohort); their variance is floored at the null
     sampling variance 1/(T-1) so a small or homogeneous cohort cannot shrink
     the multiplicity penalty. Serial correlation reduces the sample size.
+
+    ``null_variance_only=True`` ignores the cohort spread and uses the null
+    sampling variance alone. The cohort spread is only an estimate of luck when
+    every trial is unskilled and equally costly; real edges and different cost
+    drags widen it and raise the hurdle. This variant is under calibration and
+    is NOT the default.
     """
     values = np.asarray(returns, dtype=float)
 
@@ -109,7 +115,7 @@ def deflated_sharpe_ratio(returns: np.ndarray, *, trial_count: int,
     observed = float(values.mean() / deviation)
     cohort = np.asarray([] if trial_sharpes is None else list(trial_sharpes), dtype=float)
     cohort = cohort[np.isfinite(cohort)]
-    cohort_variance = float(cohort.var(ddof=1)) if len(cohort) > 1 else 0.0
+    cohort_variance = float(cohort.var(ddof=1)) if len(cohort) > 1 and not null_variance_only else 0.0
     variance = max(cohort_variance, 1.0 / (effective - 1.0))
     benchmark = expected_max_sharpe(trial_count, variance)
     centered = values - values.mean()
