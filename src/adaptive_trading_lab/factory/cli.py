@@ -35,6 +35,16 @@ def add_parser(commands: Any) -> None:
     trials.add_argument("--research-database", type=Path, default=Path("state/research.sqlite3"))
     trials.add_argument("--fleet-database", type=Path, default=Path("state/fleet.sqlite3"))
 
+    calibrate = actions.add_parser(
+        "calibrate", help="Measure gate power / false-positive rate on synthetic strategies")
+    common(calibrate)
+    calibrate.add_argument("--repetitions", type=int, default=300)
+    calibrate.add_argument("--seed", type=int, default=20261111)
+    calibrate.add_argument("--output", type=Path, default=Path("reports/factory-calibration-phase2.json"))
+    calibrate.add_argument("--real-data", nargs="*", default=[], metavar="MARKET=CSV",
+                           help="Old, exhausted research data for sanity checks only; every run is counted")
+    calibrate.add_argument("--catalog-sample", type=int, default=1_000)
+
     evaluate = actions.add_parser(
         "holdout-eval", help="ONE-SHOT, logged evaluation of a frozen subject on the locked holdout")
     common(evaluate)
@@ -59,6 +69,20 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                                    fleet_database=args.fleet_database)
             return {"trials": {dataset: {"total": total, "sources": counter.breakdown(dataset)}
                                for dataset, total in counter.datasets().items()}}
+        if args.factory_action == "calibrate":
+            from .calibration_run import run_calibration
+            frames = {}
+            for item in args.real_data:
+                market, separator, path = item.partition("=")
+                if not separator or not market or market in frames:
+                    raise SystemExit("--real-data entries must be distinct MARKET=CSV pairs")
+                frames[market] = pd.read_csv(path)
+            result = run_calibration(store, load_registry(args.locks) if frames else None, frames,
+                                     repetitions=args.repetitions, seed=args.seed,
+                                     catalog_sample=args.catalog_sample)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(result, indent=1), encoding="utf-8")
+            return {"output": str(args.output), "summary": result["summary"]}
         if args.confirm != ONE_SHOT_PHRASE:
             raise SystemExit(f"Refusing: --confirm must be exactly '{ONE_SHOT_PHRASE}'. Nothing was evaluated.")
         frames = {}
