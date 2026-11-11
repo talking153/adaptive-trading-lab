@@ -81,21 +81,23 @@ class DSRResult:
 
 def deflated_sharpe_ratio(returns: np.ndarray, *, trial_count: int,
                           trial_sharpes: Sequence[float] | None = None,
-                          min_samples: int = 60, null_variance_only: bool = False) -> DSRResult:
+                          min_samples: int = 60, null_variance_only: bool = True) -> DSRResult:
     """Probability that the true Sharpe exceeds the best Sharpe luck alone would produce.
 
     ``returns`` are equally spaced period returns (see ``ledger.period_returns``).
-    ``trial_count`` is the GLOBAL number of backtests run on the dataset.
-    ``trial_sharpes`` are per-period Sharpe ratios of the trials whose spread is
-    known (usually the current cohort); their variance is floored at the null
-    sampling variance 1/(T-1) so a small or homogeneous cohort cannot shrink
-    the multiplicity penalty. Serial correlation reduces the sample size.
+    ``trial_count`` is the number of trials on the dataset (raw or effective;
+    the caller says which). Serial correlation reduces the sample size.
 
-    ``null_variance_only=True`` ignores the cohort spread and uses the null
-    sampling variance alone. The cohort spread is only an estimate of luck when
-    every trial is unskilled and equally costly; real edges and different cost
-    drags widen it and raise the hurdle. This variant is under calibration and
-    is NOT the default.
+    By default (``null_variance_only=True``, owner-approved after the phase 2
+    calibration) the spread of Sharpe ratios that luck produces is the null
+    sampling variance 1/(T-1). The spread observed across a cohort is only an
+    estimate of luck when every trial is unskilled and equally costly; real
+    edges and different cost drags widen it and raise the hurdle above the edge
+    itself. Calibration: family-wise false positives stayed <= 0.7% while power
+    rose from 2-32% to 13-67%.
+
+    ``null_variance_only=False`` restores the previous behaviour: the variance of
+    ``trial_sharpes`` (usually the current cohort), floored at the null variance.
     """
     values = np.asarray(returns, dtype=float)
 
