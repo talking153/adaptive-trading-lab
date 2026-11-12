@@ -174,7 +174,8 @@ def _narrow_day(sf: SessionFrame, p: dict[str, float]) -> tuple[np.ndarray, np.n
     kind = int(p.get("kind", 2))
     setup = nr7 if kind == 0 else inside if kind == 1 else (nr7 | inside)
     # Yesterday was the narrow / inside day; today trades the break of yesterday's extremes.
-    armed = sf.frame["session_date"].map(setup.shift(1)).fillna(False).to_numpy(dtype=bool)
+    previous = setup.shift(1)
+    armed = sf.frame["session_date"].map(previous == True).to_numpy(dtype=bool)   # noqa: E712 - NaN must be False
     up, down = _prior_day_break(sf, {"continuation": 1.0})
     return up & armed, down & armed
 
