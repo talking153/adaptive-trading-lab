@@ -1,0 +1,43 @@
+# PLACEHOLDER RULESET - NOT A REAL FIRM.
+# Every number and every policy flag below is invented so the simulator has
+# something to run. Before using a ruleset for any decision, copy this file,
+# name it after the firm, and replace EVERY value with what you
+# verify on the firm's official help center. Rules change often.
+name: placeholder_eod_trailing
+placeholder: true
+verify: "verify on the firm's official help center"
+account:
+  size: 50000              # PLACEHOLDER
+  max_contracts: 5         # PLACEHOLDER
+evaluation:
+  profit_target: 3000                 # PLACEHOLDER
+  daily_loss_limit: null              # PLACEHOLDER: no daily limit in this preset
+  trailing_drawdown: 2500             # PLACEHOLDER
+  trailing_mode: eod                  # threshold moves only on the end-of-day balance
+  trailing_stops_at_start_balance: true
+  consistency_max_day_share: null     # PLACEHOLDER: no consistency rule in this preset
+  min_trading_days: 2                 # PLACEHOLDER
+  flat_by_et: "16:59"                 # PLACEHOLDER
+  max_days: 60                        # PLACEHOLDER
+funded:
+  daily_loss_limit: null              # PLACEHOLDER
+  trailing_drawdown: 2500             # PLACEHOLDER
+  trailing_mode: eod                  # PLACEHOLDER
+  trailing_stops_at_start_balance: true
+  payout_interval_days: 5             # PLACEHOLDER
+  payout_min_profit: 500              # PLACEHOLDER
+  payout_min_winning_days: 3          # PLACEHOLDER
+  payout_cap: 2500                    # PLACEHOLDER
+  profit_split: 0.8                   # PLACEHOLDER
+costs:
+  evaluation_fee_monthly: 150         # PLACEHOLDER
+  reset_fee: 100                      # PLACEHOLDER
+  activation_fee: 0                   # PLACEHOLDER
+  funded_fee_monthly: 0               # PLACEHOLDER
+policy:
+  automation_allowed_evaluation: false   # PLACEHOLDER - verify
+  automation_allowed_funded: false       # PLACEHOLDER - verify
+  copy_trading_limit: 1                  # PLACEHOLDER
+  max_accounts: 3                        # PLACEHOLDER
+  vps_allowed: false                     # PLACEHOLDER
+  account_stacking_prohibited: false     # PLACEHOLDER

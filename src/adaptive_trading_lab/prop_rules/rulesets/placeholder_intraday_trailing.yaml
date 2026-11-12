@@ -1,0 +1,43 @@
+# PLACEHOLDER RULESET - NOT A REAL FIRM.
+# Every number and every policy flag below is invented so the simulator has
+# something to run. Before using a ruleset for any decision, copy this file,
+# name it after the firm, and replace EVERY value with what you
+# verify on the firm's official help center. Rules change often.
+name: placeholder_intraday_trailing
+placeholder: true
+verify: "verify on the firm's official help center"
+account:
+  size: 50000              # PLACEHOLDER
+  max_contracts: 5         # PLACEHOLDER (micro contracts)
+evaluation:
+  profit_target: 3000                 # PLACEHOLDER
+  daily_loss_limit: 1000              # PLACEHOLDER; null = none
+  trailing_drawdown: 2000             # PLACEHOLDER
+  trailing_mode: intraday             # intraday = follows unrealized equity; eod = end-of-day balance
+  trailing_stops_at_start_balance: true   # PLACEHOLDER: threshold never rises above the starting balance
+  consistency_max_day_share: 0.5      # PLACEHOLDER: best day <= this share of total profit; null = none
+  min_trading_days: 5                 # PLACEHOLDER
+  flat_by_et: "16:10"                 # PLACEHOLDER
+  max_days: 60                        # PLACEHOLDER: evaluation attempt abandoned after this many trading days
+funded:
+  daily_loss_limit: 1000              # PLACEHOLDER
+  trailing_drawdown: 2000             # PLACEHOLDER
+  trailing_mode: intraday             # PLACEHOLDER
+  trailing_stops_at_start_balance: true
+  payout_interval_days: 10            # PLACEHOLDER: trading days between payout requests
+  payout_min_profit: 1000             # PLACEHOLDER: profit above the starting balance needed to request
+  payout_min_winning_days: 5          # PLACEHOLDER
+  payout_cap: 2000                    # PLACEHOLDER: maximum per request
+  profit_split: 0.9                   # PLACEHOLDER: trader's share
+costs:
+  evaluation_fee_monthly: 100         # PLACEHOLDER
+  reset_fee: 80                       # PLACEHOLDER
+  activation_fee: 130                 # PLACEHOLDER
+  funded_fee_monthly: 0               # PLACEHOLDER
+policy:
+  automation_allowed_evaluation: true    # PLACEHOLDER - verify; many firms restrict automation
+  automation_allowed_funded: true        # PLACEHOLDER - verify
+  copy_trading_limit: 1                  # PLACEHOLDER: accounts that may mirror the same trades
+  max_accounts: 1                        # PLACEHOLDER
+  vps_allowed: false                     # PLACEHOLDER
+  account_stacking_prohibited: true      # PLACEHOLDER
