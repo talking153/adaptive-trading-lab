@@ -1,0 +1,110 @@
+# FOMC policy statements used by the no-trade filter. Times are America/New_York.
+# One row per statement: the last day of each scheduled meeting, plus unscheduled
+# meetings that issued a statement at a known time.
+# Sources (pages saved locally on 2026-11-12 under data/vendor/federalreserve/2026-11-12/):
+#   https://www.federalreserve.gov/monetarypolicy/fomchistorical2016.htm ... fomchistorical2020.htm
+#   https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm   (2021-2027; 2027 is tentative)
+# Dates are parsed from those pages. Statement TIMES are not printed on the calendar pages:
+#   scheduled meetings: 14:00 ET (standard practice for the whole period; not re-verified per meeting).
+#   2020-03-03 10:00 and 2020-03-15 17:00: from memory of the announcements; VERIFY.
+# Deliberately NOT included (no fixed-time statement, or time unknown):
+#   2019-10-04 unscheduled meeting; 2020-03-17/18 meeting (cancelled);
+#   notation votes 2020-03-19, 2020-03-23, 2020-03-31, 2020-08-27, 2025-08-22.
+# The official 2027 schedule lists 7 meetings (no October meeting) as of the page's 2026-10-28 update.
+date,time_et,event,note
+2016-01-27,14:00,FOMC,
+2016-03-16,14:00,FOMC,
+2016-04-27,14:00,FOMC,
+2016-06-15,14:00,FOMC,
+2016-07-27,14:00,FOMC,
+2016-09-21,14:00,FOMC,
+2016-11-02,14:00,FOMC,
+2016-12-14,14:00,FOMC,
+2017-02-01,14:00,FOMC,
+2017-03-15,14:00,FOMC,
+2017-05-03,14:00,FOMC,
+2017-06-14,14:00,FOMC,
+2017-07-26,14:00,FOMC,
+2017-09-20,14:00,FOMC,
+2017-11-01,14:00,FOMC,
+2017-12-13,14:00,FOMC,
+2018-01-31,14:00,FOMC,
+2018-03-21,14:00,FOMC,
+2018-05-02,14:00,FOMC,
+2018-06-13,14:00,FOMC,
+2018-08-01,14:00,FOMC,
+2018-09-26,14:00,FOMC,
+2018-11-08,14:00,FOMC,
+2018-12-19,14:00,FOMC,
+2019-01-30,14:00,FOMC,
+2019-03-20,14:00,FOMC,
+2019-05-01,14:00,FOMC,
+2019-06-19,14:00,FOMC,
+2019-07-31,14:00,FOMC,
+2019-09-18,14:00,FOMC,
+2019-10-30,14:00,FOMC,
+2019-12-11,14:00,FOMC,
+2020-01-29,14:00,FOMC,
+2020-03-03,10:00,FOMC,unscheduled; time from memory - verify
+2020-03-15,17:00,FOMC,unscheduled (Sunday); time from memory - verify
+2020-04-29,14:00,FOMC,
+2020-06-10,14:00,FOMC,
+2020-07-29,14:00,FOMC,
+2020-09-16,14:00,FOMC,
+2020-11-05,14:00,FOMC,
+2020-12-16,14:00,FOMC,
+2021-01-27,14:00,FOMC,
+2021-03-17,14:00,FOMC,
+2021-04-28,14:00,FOMC,
+2021-06-16,14:00,FOMC,
+2021-07-28,14:00,FOMC,
+2021-09-22,14:00,FOMC,
+2021-11-03,14:00,FOMC,
+2021-12-15,14:00,FOMC,
+2022-01-26,14:00,FOMC,
+2022-03-16,14:00,FOMC,
+2022-05-04,14:00,FOMC,
+2022-06-15,14:00,FOMC,
+2022-07-27,14:00,FOMC,
+2022-09-21,14:00,FOMC,
+2022-11-02,14:00,FOMC,
+2022-12-14,14:00,FOMC,
+2023-02-01,14:00,FOMC,
+2023-03-22,14:00,FOMC,
+2023-05-03,14:00,FOMC,
+2023-06-14,14:00,FOMC,
+2023-07-26,14:00,FOMC,
+2023-09-20,14:00,FOMC,
+2023-11-01,14:00,FOMC,
+2023-12-13,14:00,FOMC,
+2024-01-31,14:00,FOMC,
+2024-03-20,14:00,FOMC,
+2024-05-01,14:00,FOMC,
+2024-06-12,14:00,FOMC,
+2024-07-31,14:00,FOMC,
+2024-09-18,14:00,FOMC,
+2024-11-07,14:00,FOMC,
+2024-12-18,14:00,FOMC,
+2025-01-29,14:00,FOMC,
+2025-03-19,14:00,FOMC,
+2025-05-07,14:00,FOMC,
+2025-06-18,14:00,FOMC,
+2025-07-30,14:00,FOMC,
+2025-09-17,14:00,FOMC,
+2025-10-29,14:00,FOMC,
+2025-12-10,14:00,FOMC,
+2026-01-28,14:00,FOMC,
+2026-03-18,14:00,FOMC,
+2026-04-29,14:00,FOMC,
+2026-06-17,14:00,FOMC,
+2026-07-29,14:00,FOMC,
+2026-09-16,14:00,FOMC,
+2026-10-28,14:00,FOMC,
+2026-12-09,14:00,FOMC,
+2027-01-27,14:00,FOMC,tentative
+2027-03-17,14:00,FOMC,tentative
+2027-04-28,14:00,FOMC,tentative
+2027-06-09,14:00,FOMC,tentative
+2027-07-28,14:00,FOMC,tentative
+2027-09-15,14:00,FOMC,tentative
+2027-12-08,14:00,FOMC,tentative

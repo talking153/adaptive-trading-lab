@@ -28,7 +28,8 @@ from .engine2 import EngineInputs, ExitSpec
 from .holdout import ResearchFrame, timeframe_delta
 from .sessions import EXCHANGE_TZ, SessionCalendar
 
-DEFAULT_EVENT_FILE = Path("data/calendar/us_macro_events.csv")
+DEFAULT_EVENT_FILES = (Path("data/calendar/fomc_statements.csv"), Path("data/calendar/bls_cpi_releases.csv"),
+                       Path("data/calendar/bls_employment_releases.csv"))
 Params = tuple[tuple[str, float], ...]
 
 
@@ -236,14 +237,28 @@ def _f_time_window(sf: SessionFrame, signals: Signals, p: dict[str, float], cont
     return signals[0] & ok, signals[1] & ok
 
 
-def load_events(path: Path = DEFAULT_EVENT_FILE) -> pd.DatetimeIndex:
-    """Event times in UTC from the static calendar file."""
-    with open(path, encoding="utf-8", newline="") as stream:
-        rows = list(csv.DictReader(line for line in stream if not line.startswith("#")))
-    if not rows:
-        raise ValueError("The event calendar has no entries")
-    local = pd.to_datetime([f"{row['date']} {row['time_et']}" for row in rows])
-    return pd.DatetimeIndex(local).tz_localize(EXCHANGE_TZ).tz_convert("UTC").sort_values()
+def load_events(paths: tuple[Path, ...] = DEFAULT_EVENT_FILES) -> pd.DatetimeIndex:
+    """Event times in UTC from the static calendar files.
+
+    Every file must cover the same unbroken range of years, so a year counted
+    as covered by ``event_blackout`` is covered by every event type, not by
+    just one of them.
+    """
+    stamps, years = [], {}
+    for path in paths:
+        with open(path, encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(line for line in stream if not line.startswith("#")))
+        if not rows:
+            raise ValueError(f"{path}: the event calendar has no entries")
+        covered = sorted({int(row["date"][:4]) for row in rows})
+        if covered != list(range(covered[0], covered[-1] + 1)):
+            raise ValueError(f"{path}: a year is missing between {covered[0]} and {covered[-1]}")
+        years[str(path)] = (covered[0], covered[-1])
+        stamps += [f"{row['date']} {row['time_et']}" for row in rows]
+    if len(set(years.values())) != 1:
+        raise ValueError(f"The event files cover different years: {years}")
+    local = pd.DatetimeIndex(pd.to_datetime(stamps))
+    return local.tz_localize(EXCHANGE_TZ).tz_convert("UTC").sort_values()
 
 
 def event_blackout(sf: SessionFrame, events: pd.DatetimeIndex, before: float, after: float) -> np.ndarray:

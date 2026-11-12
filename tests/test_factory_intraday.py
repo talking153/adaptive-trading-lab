@@ -9,7 +9,7 @@ import pytest
 
 from adaptive_trading_lab.backtest import BacktestConfig
 from adaptive_trading_lab.factory.engine2 import ExitSpec
-from adaptive_trading_lab.factory.intraday import (DEFAULT_EVENT_FILE, FAMILIES, FILTERS, IntradaySpec,
+from adaptive_trading_lab.factory.intraday import (DEFAULT_EVENT_FILES, FAMILIES, FILTERS, IntradaySpec,
                                                    compile_intraday, event_blackout, intraday_catalog,
                                                    load_events, reward_points, session_vwap, spec_identity,
                                                    too_small_for_costs)
@@ -162,16 +162,19 @@ def test_filters_restrict_signals_and_compose(store: FactoryStore) -> None:
 
 
 def test_event_calendar_file_and_blackout(store: FactoryStore, tmp_path: Path) -> None:
-    text = (ROOT / DEFAULT_EVENT_FILE).read_text(encoding="utf-8")
-    assert "federalreserve.gov" in text and "bls.gov" in text and "KNOWN GAPS" in text
-    events = load_events(ROOT / DEFAULT_EVENT_FILE)
-    assert date.today().year in set(events.year), "add this year's events to the calendar file"
+    events = load_events(tuple(ROOT / path for path in DEFAULT_EVENT_FILES))
+    assert date.today().year in set(events.year), "add this year's events to the calendar files"
     assert pd.Timestamp("2026-01-28T19:00:00Z") in events           # FOMC 14:00 ET in winter is 19:00 UTC
-    sf = session_frame(store, days=25)                               # January 2026: one FOMC day
+    sf = session_frame(store, days=25)                               # January 2026: NFP 9th, CPI 13th, FOMC 28th
     blocked = event_blackout(sf, events, before=5, after=30)
     stamps = sf.frame.loc[blocked, "timestamp"]
-    assert len(stamps) == 7 and stamps.min() == pd.Timestamp("2026-01-28T18:55:00Z")
-    assert stamps.max() == pd.Timestamp("2026-01-28T19:25:00Z")
+    fomc = stamps[stamps.dt.date == date(2026, 1, 28)]
+    assert len(fomc) == 7 and fomc.min() == pd.Timestamp("2026-01-28T18:55:00Z")
+    assert fomc.max() == pd.Timestamp("2026-01-28T19:25:00Z")
+    # 08:30 ET releases block 08:25-08:55 ET (13:25-13:55 UTC in winter): 7 five-minute bars each.
+    assert sorted({str(day) for day in stamps.dt.date}) == ["2026-01-09", "2026-01-13", "2026-01-28"]
+    assert (stamps.dt.date == date(2026, 1, 9)).sum() == 7
+    assert stamps[stamps.dt.date == date(2026, 1, 13)].min() == pd.Timestamp("2026-01-13T13:25:00Z")
     spec = _spec("session_vwap", filters=[("event_blackout", (("after", 30.0), ("before", 5.0)))])
     context = {"__events__": pd.Series(0.0, index=events)}
     filtered = compile_intraday(sf, spec, context)
@@ -179,8 +182,8 @@ def test_event_calendar_file_and_blackout(store: FactoryStore, tmp_path: Path) -
     with pytest.raises(ValueError, match="needs context"):
         compile_intraday(sf, spec)
     with FactoryStore(tmp_path / "old.sqlite3") as other:           # a different lock needs its own store
-        old = session_frame(other, days=5, start="2019-03-04")
-        with pytest.raises(ValueError, match="no entries for \\[2019\\]"):
+        old = session_frame(other, days=5, start="2015-03-02")
+        with pytest.raises(ValueError, match="no entries for \\[2015\\]"):
             event_blackout(old, events, 5, 30)
 
 
