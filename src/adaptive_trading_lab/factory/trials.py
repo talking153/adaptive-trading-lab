@@ -17,6 +17,7 @@ from ..backtest import BacktestConfig, PreparedMarket
 from ..compiler import CompiledStrategy
 from ..dsl import StrategySpec
 from ..fast import fast_backtest_trades
+from .engine2 import EngineInputs, EngineResult, ExitSpec, simulate
 from .store import FactoryStore, utc_now
 
 LEGACY_TRIAL_FLOOR = 100_000  # same conservative floor as fleet_validation.LEGACY_TRIAL_FLOOR
@@ -108,6 +109,13 @@ class TrialSession:
         self.counter.record(self.dataset_id, 1, self.source, strategy.name)
         self.trials += 1
         return TradeArrays(*fast_backtest_trades(market, strategy, compiled, config))
+
+    def run_v2(self, inputs: EngineInputs, exits: ExitSpec, config: BacktestConfig, name: str, *,
+               fast: bool = True) -> EngineResult:
+        """Engine v2 (exit library, intrabar equity). Counted first, like every other backtest."""
+        self.counter.record(self.dataset_id, 1, self.source, name)
+        self.trials += 1
+        return simulate(inputs, exits, config, fast=fast)
 
 
 def seed_legacy_trials(counter: TrialCounter, *, research_database: Path, fleet_database: Path,

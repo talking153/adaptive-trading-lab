@@ -95,10 +95,10 @@ def test_window_trades_stay_inside_the_window_and_match_a_direct_backtest(store:
 def test_only_the_trial_session_may_call_a_backtest_engine() -> None:
     """Any new factory module that runs an engine directly would bypass the counter."""
     engines = {"fast_backtest_trades", "fast_backtest_returns", "fast_backtest_metrics", "run_backtest",
-               "_backtest_returns", "screen_candidates"}
+               "_backtest_returns", "screen_candidates", "simulate", "_simulate_fast", "_simulate_py"}
     offenders = []
     for path in Path(factory_package.__file__).parent.glob("*.py"):
-        if path.name == "trials.py":
+        if path.name in {"trials.py", "engine2.py"}:      # the counter itself, and the engine's definition
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
