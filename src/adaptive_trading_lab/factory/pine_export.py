@@ -55,7 +55,7 @@ def _entry_logic(spec: IntradaySpec) -> str:
                 f"longSignal = inRth and {up}\nshortSignal = inRth and {down}\n")
     daily = ("var float dayOpen = na\nvar float dayHigh = na\nvar float dayLow = na\nvar float prevHigh = na\n"
              "var float prevLow = na\nvar float prevClose = na\nvar float prevRange = na\nvar float prev2High = na\n"
-             "var float prev2Low = na\nvar float[] ranges = array.new_float()\n"
+             "var float prev2Low = na\nvar array<float> ranges = array.new<float>()\n"
              "if rthOpenBar\n    if not na(dayHigh)\n        prev2High := prevHigh\n        prev2Low := prevLow\n"
              "        prevHigh := dayHigh\n        prevLow := dayLow\n        prevClose := close[1]\n"
              "        prevRange := dayHigh - dayLow\n        array.push(ranges, prevRange)\n"
@@ -96,86 +96,146 @@ def _entry_logic(spec: IntradaySpec) -> str:
     raise ExportError(f"No Pine template for family {spec.family}")
 
 
-def to_pine(spec: IntradaySpec, *, symbol_note: str = "MNQ1!", contracts: int = 1) -> str:
-    """Pine Script v6 source for ``spec``. Raises for anything it cannot express."""
+KNOWN_DIVERGENCES = (
+    "ATR: Pine's ta.atr seeds with a simple average, the Python engine with an exponential one; early bars differ.",
+    "Slippage: Pine applies it to market and stop fills only; the Python engine also to limit (target) fills.",
+    "Early-close days: the script assumes a 16:00 close, so it does not flatten at a 13:00 early close.",
+    "Tick rounding: Pine places the stop a whole number of ticks from the fill; Python rounds the price.",
+)
+
+
+def _exit_block(spec: IntradaySpec, partial_qty: int) -> list[str]:
+    """Exits active from the entry bar on (as in the engine), then managed from each bar's close."""
+    exits = spec.exits
+    target_ticks = ", profit=toTicks(targetAtr * atrValue)" if exits.target_atr > 0 else ""
+    lines = [f"stopAtr = {exits.stop_atr:g}", f"targetAtr = {exits.target_atr:g}",
+             "toTicks(points) => math.max(1, math.round(points / syminfo.mintick))",
+             f"canEnter = inRth and minutesToClose > {spec.no_entry_last_minutes} and strategy.position_size == 0",
+             "var float atrAtSignal = na"]
+    for side, entry_id, direction, condition in (("Long", "L", "strategy.long", "longSignal and not shortSignal"),
+                                                 ("Short", "S", "strategy.short", "shortSignal and not longSignal")):
+        lines += [f"if canEnter and {condition}", "    atrAtSignal := atrValue",
+                  f'    strategy.entry("{entry_id}", {direction}, alert_message=alert{side})']
+        if partial_qty:
+            lines += [f'    strategy.exit("P{entry_id}", from_entry="{entry_id}", qty={partial_qty}, '
+                      "loss=toTicks(stopAtr * atrValue), "
+                      f"profit=toTicks({exits.partial_r:g} * stopAtr * atrValue), alert_message=alertPartial)"]
+        lines += [f'    strategy.exit("X{entry_id}", from_entry="{entry_id}", loss=toTicks(stopAtr * atrValue)'
+                  f"{target_ticks}, alert_message=alertExit)"]
+    lines += ["inTrade = strategy.position_size != 0", "isLong = strategy.position_size > 0",
+              "justEntered = inTrade and strategy.position_size[1] == 0",
+              "entryPrice = strategy.position_avg_price", "riskPoints = stopAtr * atrAtSignal",
+              "var float stopPrice = na", "if justEntered",
+              "    stopPrice := isLong ? entryPrice - riskPoints : entryPrice + riskPoints"]
+    if exits.breakeven_r > 0:
+        lines += [f"if inTrade and (isLong ? close - entryPrice : entryPrice - close) >= {exits.breakeven_r:g} * riskPoints",
+                  "    stopPrice := isLong ? math.max(stopPrice, entryPrice) : math.min(stopPrice, entryPrice)"]
+    if exits.structure_trail:
+        lines += [f"trailLong = ta.lowest(low, {spec.trail_bars})", f"trailShort = ta.highest(high, {spec.trail_bars})",
+                  "if inTrade and isLong and trailLong > stopPrice and trailLong < close", "    stopPrice := trailLong",
+                  "if inTrade and not isLong and trailShort < stopPrice and trailShort > close",
+                  "    stopPrice := trailShort"]
+    lines += ["targetPrice = targetAtr > 0 ? (isLong ? entryPrice + targetAtr * atrAtSignal : "
+              "entryPrice - targetAtr * atrAtSignal) : na"]
+    if partial_qty:
+        lines += ["var bool partialDone = false", "if justEntered", "    partialDone := false",
+                  "if inTrade and not justEntered and math.abs(strategy.position_size) < "
+                  "math.abs(strategy.position_size[1])", "    partialDone := true",
+                  f"partialPrice = isLong ? entryPrice + {exits.partial_r:g} * riskPoints : "
+                  f"entryPrice - {exits.partial_r:g} * riskPoints"]
+    lines += ["if inTrade and isLong"]
+    if partial_qty:
+        lines += ["    if not partialDone",
+                  f'        strategy.exit("PL", from_entry="L", qty={partial_qty}, stop=stopPrice, limit=partialPrice, '
+                  "alert_message=alertPartial)"]
+    lines += ['    strategy.exit("XL", from_entry="L", stop=stopPrice, limit=targetPrice, alert_message=alertExit)',
+              "if inTrade and not isLong"]
+    if partial_qty:
+        lines += ["    if not partialDone",
+                  f'        strategy.exit("PS", from_entry="S", qty={partial_qty}, stop=stopPrice, limit=partialPrice, '
+                  "alert_message=alertPartial)"]
+    lines += ['    strategy.exit("XS", from_entry="S", stop=stopPrice, limit=targetPrice, alert_message=alertExit)']
+    if exits.time_stop_bars > 0:
+        lines += [f"if inTrade and bar_index - strategy.opentrades.entry_bar_index(0) + 1 >= {exits.time_stop_bars}",
+                  '    strategy.close_all(comment="time", alert_message=alertExit, immediately=true)']
+    if exits.exit_at_session_end:
+        lines += ["if inTrade and inRth and minutesToClose <= barMinutes",
+                  '    strategy.close_all(comment="session_end", alert_message=alertExit, immediately=true)']
+    return lines
+
+
+def to_pine(spec: IntradaySpec, *, symbol_note: str = "MNQ1!", contracts: int = 1, ticker: str = "{{ticker}}",
+            commission_per_contract: float = 0.62, slippage_ticks: int = 1) -> str:
+    """Pine Script v6 source for ``spec``. Raises for anything it cannot express.
+
+    Costs default to the PLACEHOLDER values in ``config/futures_costs.yaml``.
+    """
     if spec.filters:
         raise ExportError(f"Filters are not exported yet: {[name for name, _ in spec.filters]}")
     if not spec.rth_only:
         raise ExportError("Only RTH-only strategies are exported")
-    exits = spec.exits
+    if contracts < 1:
+        raise ExportError("At least one contract is required")
+    partial_qty = 0
+    if spec.exits.partial_r > 0:
+        partial_qty = int(round(contracts * spec.exits.partial_fraction))
+        if not 1 <= partial_qty < contracts:
+            raise ExportError(f"A {spec.exits.partial_fraction:.0%} partial exit of {contracts} contract(s) cannot be "
+                              "filled in whole contracts; export with more contracts")
+    alerts = traderspost_messages(contracts=contracts, partial_contracts=partial_qty, ticker=ticker)
     lines = [
         "//@version=6",
         f"// {spec.name} - generated by adaptive-trading-lab. PARITY: {PARITY_UNVERIFIED}.",
-        "// This script has NOT been compiled or compared with the Python engine. Do not trade it.",
-        f"// Intended chart: {symbol_note}, {'5'} minute bars, exchange time zone America/New_York.",
+        "// Not yet compared with the Python engine's trades. Research only: do not trade it.",
+        f"// Intended chart: {symbol_note}, exchange time zone America/New_York, extended hours shown.",
+        "// Costs are PLACEHOLDERS from config/futures_costs.yaml.",
+        *[f"// Known difference: {item}" for item in KNOWN_DIVERGENCES],
         f'strategy("{spec.name}", overlay=true, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false,'
-        f" default_qty_type=strategy.fixed, default_qty_value={contracts})",
+        f" default_qty_type=strategy.fixed, default_qty_value={contracts},"
+        f" commission_type=strategy.commission.cash_per_contract, commission_value={commission_per_contract:g},"
+        f" slippage={slippage_ticks})",
         'rthSession = "0930-1600"',
         'inRth = not na(time(timeframe.period, rthSession, "America/New_York"))',
-        "rthOpenBar = inRth and not inRth[1]",
         'rthMinute = inRth ? (hour(time, "America/New_York") - 9) * 60 + minute(time, "America/New_York") - 30 : -1',
-        f"minutesToClose = inRth ? 390 - rthMinute : -1",
+        # Also detects a new session on charts that show regular hours only, where the previous bar is RTH too.
+        "rthOpenBar = inRth and (not inRth[1] or rthMinute < rthMinute[1])",
+        "minutesToClose = inRth ? 390 - rthMinute : -1",
+        "barMinutes = timeframe.in_seconds() / 60",
         f"atrValue = ta.atr({spec.atr_period})",
         _entry_logic(spec).rstrip("\n"),
-        f"canEnter = inRth and minutesToClose > {spec.no_entry_last_minutes} and strategy.position_size == 0",
-        "var float riskPoints = na",
-        "if canEnter and longSignal and not shortSignal",
-        f"    riskPoints := {exits.stop_atr:g} * atrValue",
-        '    strategy.entry("L", strategy.long, alert_message=alertLong)',
-        "if canEnter and shortSignal and not longSignal",
-        f"    riskPoints := {exits.stop_atr:g} * atrValue",
-        '    strategy.entry("S", strategy.short, alert_message=alertShort)',
-        "entryPrice = strategy.position_avg_price",
-        "isLong = strategy.position_size > 0",
-        "var float stopPrice = na",
-        "if strategy.position_size != 0 and strategy.position_size[1] == 0",
-        "    stopPrice := isLong ? entryPrice - riskPoints : entryPrice + riskPoints",
+        *[f"alert{name} = '{json.dumps(alerts[key])}'" for name, key in
+          (("Long", "long"), ("Short", "short"), ("Exit", "exit"), ("Partial", "partial_exit")) if key in alerts],
+        *_exit_block(spec, partial_qty),
     ]
-    if exits.breakeven_r > 0:
-        lines += [f"if strategy.position_size != 0 and (isLong ? close - entryPrice : entryPrice - close) >= "
-                  f"{exits.breakeven_r:g} * riskPoints",
-                  "    stopPrice := isLong ? math.max(stopPrice, entryPrice) : math.min(stopPrice, entryPrice)"]
-    if exits.structure_trail:
-        lines += [f"trailLong = ta.lowest(low, {spec.trail_bars})", f"trailShort = ta.highest(high, {spec.trail_bars})",
-                  "if isLong and trailLong > stopPrice and trailLong < close", "    stopPrice := trailLong",
-                  "if strategy.position_size < 0 and trailShort < stopPrice and trailShort > close",
-                  "    stopPrice := trailShort"]
-    target = (f"isLong ? entryPrice + {exits.target_atr:g} * atrValue[1] : entryPrice - {exits.target_atr:g} * atrValue[1]"
-              if exits.target_atr > 0 else "na")
-    lines += [f"targetPrice = {target}"]
-    if exits.partial_r > 0:
-        share = int(round(exits.partial_fraction * 100))
-        lines += [f"partialPrice = isLong ? entryPrice + {exits.partial_r:g} * riskPoints : entryPrice - "
-                  f"{exits.partial_r:g} * riskPoints",
-                  f'strategy.exit("P", from_entry=isLong ? "L" : "S", qty_percent={share}, limit=partialPrice, '
-                  "stop=stopPrice, alert_message=alertExit)"]
-    lines += ['strategy.exit("X", from_entry=isLong ? "L" : "S", stop=stopPrice, limit=targetPrice, '
-              "alert_message=alertExit)"]
-    if exits.time_stop_bars > 0:
-        lines += [f"if strategy.position_size != 0 and bar_index - strategy.opentrades.entry_bar_index(0) + 1 >= "
-                  f"{exits.time_stop_bars}", '    strategy.close_all(comment="time", alert_message=alertExit)']
-    if exits.exit_at_session_end:
-        lines += ["if strategy.position_size != 0 and minutesToClose <= 5",
-                  '    strategy.close_all(comment="session_end", alert_message=alertExit)']
-    alerts = traderspost_messages(contracts=contracts)
-    header = [f"alert{name} = '{json.dumps(body)}'" for name, body in
-              (("Long", alerts["long"]), ("Short", alerts["short"]), ("Exit", alerts["exit"]))]
-    # The alert strings must be defined before the orders that reference them.
-    position = next(index for index, line in enumerate(lines) if line.startswith("canEnter"))
-    return "\n".join(lines[:position] + header + lines[position:]) + "\n"
+    return "\n".join(lines) + "\n"
 
 
-def traderspost_messages(*, contracts: int = 1) -> dict[str, dict[str, Any]]:
-    """Alert bodies in TradersPost's webhook JSON shape. UNVERIFIED against their current docs.
+def traderspost_messages(*, contracts: int = 1, partial_contracts: int = 0,
+                         ticker: str = "{{ticker}}") -> dict[str, dict[str, Any]]:
+    """Alert bodies for TradersPost's signal webhook.
 
-    ``{{ticker}}`` and ``{{close}}`` are TradingView alert placeholders, filled
-    in by TradingView when the alert fires. No webhook URL is stored anywhere
-    in this project.
+    Checked on 2026-11-12 against https://docs.traderspost.io/docs/core-concepts/signals/webhooks:
+    ``ticker`` and ``action`` are required; ``sentiment`` is only accepted with
+    ``buy``, ``sell`` or ``resize`` (``exit`` with a sentiment is rejected);
+    ``exit`` without ``quantity`` closes the whole position, with ``quantity``
+    a part of it; ``price`` is accepted as the signal price; ``time`` takes
+    ISO-8601. For futures, TradersPost recommends an explicit contract such as
+    ``MNQZ2026``; a continuous symbol like ``MNQ1!`` (what ``{{ticker}}``
+    gives on a continuous chart) is mapped by TradersPost itself.
+
+    ``{{ticker}}``, ``{{close}}`` and ``{{timenow}}`` are TradingView
+    placeholders, filled in when the alert fires. No webhook URL is stored
+    anywhere in this project.
     """
-    base = {"ticker": "{{ticker}}", "price": "{{close}}", "time": "{{timenow}}"}
-    return {"long": {**base, "action": "buy", "sentiment": "bullish", "quantity": contracts},
-            "short": {**base, "action": "sell", "sentiment": "bearish", "quantity": contracts},
-            "exit": {**base, "action": "exit", "sentiment": "flat"}}
+    if type(contracts) is not int or contracts < 1:
+        raise ValueError("Futures quantities must be whole contracts")
+    base = {"ticker": ticker, "price": "{{close}}", "time": "{{timenow}}"}
+    messages = {"long": {**base, "action": "buy", "sentiment": "long", "quantity": contracts},
+                "short": {**base, "action": "sell", "sentiment": "short", "quantity": contracts},
+                "exit": {**base, "action": "exit"}}
+    if partial_contracts:
+        messages["partial_exit"] = {**base, "action": "exit", "quantity": partial_contracts}
+    return messages
 
 
 @dataclass(frozen=True, slots=True)

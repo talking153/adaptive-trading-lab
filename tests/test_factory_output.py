@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -45,22 +46,32 @@ def test_card_shows_only_measured_evidence_and_is_never_tradeable_by_itself() ->
 def test_every_catalog_family_exports_to_pine_v6_marked_unverified() -> None:
     families = set()
     for spec in intraday_catalog():
-        source = to_pine(spec)
+        source = to_pine(spec, contracts=2)
         families.add(spec.family)
         assert source.startswith("//@version=6\n") and "PARITY: UNVERIFIED" in source
         assert "longSignal" in source and "shortSignal" in source and 'strategy.entry("L"' in source
         assert source.index("alertLong =") < source.index("strategy.entry")      # defined before use
+        assert source.index("toTicks(points) =>") < source.index("toTicks(stopAtr")
         assert "America/New_York" in source and "strategy.exit(" in source
+        assert "float[]" not in source and "array.new_float" not in source      # v6 generic array syntax only
     assert len(families) == 6
 
 
 def test_exit_library_is_reflected_in_the_exported_script() -> None:
     source = to_pine(ORB, contracts=2)
-    for fragment in ("orMinutes = 30", "3 * atrValue", "qty_percent=50", "ta.lowest(low, 10)", ">= 40",
-                     'comment="session_end"', "default_qty_value=2", ">= 1 * riskPoints"):
+    for fragment in ("orMinutes = 30", "stopAtr = 3", "targetAtr = 6", "qty=1,", "ta.lowest(low, 10)", ">= 40",
+                     'comment="session_end"', "default_qty_value=2", ">= 1 * riskPoints", "immediately=true",
+                     "commission_type=strategy.commission.cash_per_contract", "commission_value=0.62", "slippage=1",
+                     "profit=toTicks(1 * stopAtr * atrValue)", "minutesToClose <= barMinutes"):
         assert fragment in source, fragment
+    # Stop and target are attached on the signal bar, so they are live on the entry bar, as in the engine.
+    entry_block = source.split('if canEnter and longSignal and not shortSignal')[1].split("\nif ")[0]
+    assert 'strategy.entry("L"' in entry_block and 'strategy.exit("XL", from_entry="L", loss=' in entry_block
     plain = to_pine(IntradaySpec("p", "prior_day_break", (("continuation", 1.0),), ExitSpec(stop_atr=2.0)))
-    assert "targetPrice = na" in plain and "qty_percent" not in plain and "ta.lowest" not in plain
+    assert "targetAtr = 0" in plain and "profit=" not in plain and "ta.lowest" not in plain
+    assert "alertPartial" not in plain
+    with pytest.raises(ExportError, match="whole contracts"):
+        to_pine(ORB, contracts=1)                                     # half of one contract cannot be filled
 
 
 def test_unsupported_features_fail_the_export_instead_of_being_dropped() -> None:
@@ -71,16 +82,51 @@ def test_unsupported_features_fail_the_export_instead_of_being_dropped() -> None
         to_pine(IntradaySpec("g", "session_vwap", (("band_atr", 1.0),), rth_only=False))
 
 
-def test_traderspost_messages_are_valid_json_templates_without_any_endpoint() -> None:
-    messages = traderspost_messages(contracts=3)
-    assert messages["long"]["action"] == "buy" and messages["short"]["action"] == "sell"
-    assert messages["exit"]["action"] == "exit" and messages["long"]["quantity"] == 3
-    assert all(body["ticker"] == "{{ticker}}" for body in messages.values())
-    source = to_pine(ORB)
-    embedded = source.split("alertLong = '")[1].split("'\n")[0]
-    assert json.loads(embedded) == traderspost_messages()["long"]
+# Field names and allowed values from https://docs.traderspost.io/docs/core-concepts/signals/webhooks (2026-11-12).
+TP_FIELDS = {"ticker", "action", "sentiment", "quantity", "quantityType", "orderType", "limitPrice", "stopPrice",
+             "trailAmount", "trailPercent", "price", "signalPrice", "breakevenOffset", "timeInForce", "extendedHours",
+             "marketPriceType", "takeProfit", "stopLoss", "cancel", "cancelOrderType", "cancelAfter", "rejectAfter",
+             "delay", "expiresAt", "time", "ignoreTradingWindows", "bidAskSpreadFilter", "bidAskSpreadFilterPercent",
+             "message", "test", "extras"}
+TP_ACTIONS = {"buy", "sell", "add", "resize", "exit", "reverse", "breakeven", "cancel"}
+TP_SENTIMENTS = {"bullish", "bearish", "flat", "long", "short"}
+
+
+def _valid_traderspost_signal(body: dict) -> None:
+    assert {"ticker", "action"} <= set(body) <= TP_FIELDS, set(body) - TP_FIELDS
+    assert body["action"] in TP_ACTIONS
+    if "sentiment" in body:
+        assert body["sentiment"] in TP_SENTIMENTS
+        assert body["action"] in {"buy", "sell", "resize"}            # the docs: exit + sentiment is an error
+    if "quantity" in body:
+        assert type(body["quantity"]) is int and body["quantity"] >= 1   # no fractional futures
+
+
+def test_traderspost_messages_follow_the_documented_signal_format() -> None:
+    messages = traderspost_messages(contracts=3, partial_contracts=1)
+    for body in messages.values():
+        _valid_traderspost_signal(body)
+    assert messages["long"]["action"] == "buy" and messages["long"]["sentiment"] == "long"
+    assert messages["short"]["action"] == "sell" and messages["short"]["sentiment"] == "short"
+    assert messages["exit"] == {"ticker": "{{ticker}}", "price": "{{close}}", "time": "{{timenow}}", "action": "exit"}
+    assert "quantity" not in messages["exit"]                         # without quantity, exit closes everything
+    assert messages["partial_exit"]["quantity"] == 1 and messages["long"]["quantity"] == 3
+    assert "partial_exit" not in traderspost_messages(contracts=3)
+    explicit = traderspost_messages(ticker="MNQZ2026")
+    assert all(body["ticker"] == "MNQZ2026" for body in explicit.values())
+    with pytest.raises(ValueError):
+        traderspost_messages(contracts=0)
+
+
+def test_alert_json_embedded_in_pine_matches_the_messages_and_no_endpoint_is_stored() -> None:
+    source = to_pine(ORB, contracts=2)
+    expected = traderspost_messages(contracts=2, partial_contracts=1)
+    for name, key in (("Long", "long"), ("Short", "short"), ("Exit", "exit"), ("Partial", "partial_exit")):
+        embedded = source.split(f"alert{name} = '")[1].split("'\n")[0]
+        assert json.loads(embedded) == expected[key]
     module = Path(pine_export.__file__).read_text(encoding="utf-8")
-    assert "http://" not in module and "https://" not in module          # no webhook URL lives in the project
+    urls = re.findall(r"https?://\S+", module)
+    assert urls and all(url.startswith("https://docs.traderspost.io/") for url in urls)   # documentation only
 
 
 def _trades(count: int, shift: float = 0.0) -> pd.DataFrame:

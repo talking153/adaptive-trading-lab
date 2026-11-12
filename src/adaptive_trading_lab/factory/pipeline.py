@@ -28,7 +28,7 @@ from .incubation import IncubationEntry, enqueue, queue
 from .intraday import IntradaySpec, SessionFrame, intraday_catalog, prepare
 from .market_state import daily_market_states
 from .output import card_markdown, dashboard_html, strategy_card, strategy_id
-from .pine_export import parity_report, to_pine
+from .pine_export import ExportError, parity_report, to_pine
 from .portfolio import allowed_layouts, daily_pnl_matrix, portfolio_monte_carlo, select_portfolio
 from .robustness import RobustnessConfig, robustness_funnel
 from .search2 import evaluate, plateau_score, successive_halving
@@ -199,7 +199,11 @@ def synthetic_demo(directory: Path, *, days: int = 400, seed: int = 0, drift_aft
         for card in report["cards"]:
             (directory / f"card-{card['name']}.md").write_text(card_markdown(card), encoding="utf-8")
             if card.get("expected_net") not in (None, "not evaluated") and card["name"] in by_name:
-                (directory / f"{card['name']}.pine").write_text(to_pine(by_name[card["name"]]), encoding="utf-8")
+                try:
+                    source = to_pine(by_name[card["name"]])
+                except ExportError as error:          # e.g. a partial exit on a single contract
+                    source = f"// Not exported: {error}\n"
+                (directory / f"{card['name']}.pine").write_text(source, encoding="utf-8")
         for name in (report["selection"] or {}).get("selected", []):
             row = next(item for item in report["candidates"] if item["name"] == name)
             own = row["own_account"]
