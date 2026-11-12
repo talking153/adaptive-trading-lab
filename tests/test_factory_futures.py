@@ -227,7 +227,7 @@ def test_cost_file_is_marked_as_placeholder_and_feeds_the_engine_config() -> Non
     text = (ROOT / "config/futures_costs.yaml").read_text(encoding="utf-8")
     assert "PLACEHOLDER" in text and "interactivebrokers.com" in text
     costs = load_costs(ROOT / "config/futures_costs.yaml")
-    assert set(costs) == {"MNQ", "MES", "NQ", "ES"} and not costs["MNQ"].verified
+    assert set(costs) == {"MNQ", "MES", "NQ", "ES", "MYM"} and not costs["MNQ"].verified
     mnq = costs["MNQ"]
     assert mnq.round_trip_dollars(MNQ) == pytest.approx(2 * (0.62 + 0.5))
     assert mnq.round_trip_points(MNQ) == pytest.approx(1.12)

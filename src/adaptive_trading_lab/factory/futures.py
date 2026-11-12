@@ -47,7 +47,11 @@ MES = FuturesRoot("MES", "CME", 5.0, 0.25, first_contract=(2019, 6))
 NQ = FuturesRoot("NQ", "CME", 20.0, 0.25, proxy_for="MNQ")
 ES = FuturesRoot("ES", "CME", 50.0, 0.25, proxy_for="MES")
 ZN = FuturesRoot("ZN", "CBOT", 1_000.0, 0.015625, expiry_rule="treasury")
-ROOTS: dict[str, FuturesRoot] = {root.symbol: root for root in (MNQ, MES, NQ, ES, ZN)}
+# Micro Dow: used ONLY to check that exported Pine scripts trade like the engine. Never researched,
+# so checking on it cannot touch the data or the holdout of a research market.
+MYM = FuturesRoot("MYM", "CBOT", 0.5, 1.0, first_contract=(2019, 6))
+ROOTS: dict[str, FuturesRoot] = {root.symbol: root for root in (MNQ, MES, NQ, ES, ZN, MYM)}
+PARITY_ONLY_MARKETS = frozenset({"MYM"})
 
 
 @dataclass(frozen=True, slots=True, order=True)

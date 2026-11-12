@@ -117,6 +117,14 @@ power / false-positive results (`reports/factory-calibration-phase2*.json`):
   for a strong edge and 5/8 for a moderate one, with 0/8 on the zero-edge
   control.
 
+Recorded 2026-11-12:
+
+- **MYM (Micro Dow) is a parity-only market.** It is used to check that an
+  exported Pine script trades like the engine, on bars exported from
+  TradingView, and is never researched. The research markets (MNQ, MES, NQ,
+  ES) are refused by the parity code, so the check cannot touch their data or
+  their holdout before it is locked.
+
 ## Engineering rules
 
 Type hints, pytest for every new module, small logical commits. New work lives

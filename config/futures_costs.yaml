@@ -26,3 +26,6 @@ instruments:
   ES:
     commission_per_side: 2.25   # PLACEHOLDER
     slippage_ticks: 1.0         # PLACEHOLDER
+  MYM:                          # Pine parity checks only; must match the exported script's strategy() costs
+    commission_per_side: 0.62   # PLACEHOLDER
+    slippage_ticks: 1.0         # PLACEHOLDER
