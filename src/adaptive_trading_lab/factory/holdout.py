@@ -225,6 +225,20 @@ class ResearchFrame(_Guarded):
 
     __slots__ = ()
 
+    def derive(self, frame: pd.DataFrame, *, timeframe: str | None = None) -> ResearchFrame:
+        """A transformed copy (noise, resampling) of this research data.
+
+        The new frame may not reach past this one's last bar, so a derived
+        frame can never contain a locked row.
+        """
+        data = validate_ohlcv(frame)
+        width = timeframe_delta(timeframe or self.timeframe)
+        last_close = self.frame["timestamp"].iloc[-1] + timeframe_delta(self.timeframe)
+        if data.empty or data["timestamp"].iloc[0] < self.frame["timestamp"].iloc[0] \
+                or data["timestamp"].iloc[-1] + width > last_close:
+            raise HoldoutError("A derived frame must stay inside the research data it came from")
+        return ResearchFrame(self.market, timeframe or self.timeframe, data, _token=_TOKEN)
+
 
 class HoldoutFrame(_Guarded):
     """Research rows (indicator warm-up only) followed by the locked rows.
