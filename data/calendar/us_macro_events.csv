@@ -1,0 +1,72 @@
+# Scheduled US macro events used by the no-trade filter. Times are America/New_York.
+# FOMC rows are the statement day (second day of each scheduled meeting), 14:00 ET.
+# Sources (retrieved 2026-11-12):
+#   https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm        (FOMC 2024-2027; 2027 is tentative)
+#   https://www.bls.gov/schedule/news_release/empsit.htm                   (Employment Situation)
+#   https://www.bls.gov/schedule/news_release/cpi.htm                      (Consumer Price Index)
+# KNOWN GAPS - do not assume completeness:
+#   * FOMC before 2024 is missing (historical pages: fomchistoricalYYYY.htm on federalreserve.gov).
+#   * BLS publishes only its forward schedule; 08:30 releases before 2026-11 are missing.
+#   * Other 08:30 releases (PPI, GDP, retail sales, jobless claims) are not listed.
+# A backtest over a period with gaps is NOT protected by this file; see intraday.event_blackout.
+date,time_et,event
+2024-01-31,14:00,FOMC
+2024-03-20,14:00,FOMC
+2024-05-01,14:00,FOMC
+2024-06-12,14:00,FOMC
+2024-07-31,14:00,FOMC
+2024-09-18,14:00,FOMC
+2024-11-07,14:00,FOMC
+2024-12-18,14:00,FOMC
+2025-01-29,14:00,FOMC
+2025-03-19,14:00,FOMC
+2025-05-07,14:00,FOMC
+2025-06-18,14:00,FOMC
+2025-07-30,14:00,FOMC
+2025-09-17,14:00,FOMC
+2025-10-29,14:00,FOMC
+2025-12-10,14:00,FOMC
+2026-01-28,14:00,FOMC
+2026-03-18,14:00,FOMC
+2026-04-29,14:00,FOMC
+2026-06-17,14:00,FOMC
+2026-07-29,14:00,FOMC
+2026-09-16,14:00,FOMC
+2026-10-28,14:00,FOMC
+2026-11-06,08:30,EMPLOYMENT_SITUATION
+2026-11-10,08:30,CPI
+2026-12-04,08:30,EMPLOYMENT_SITUATION
+2026-12-09,14:00,FOMC
+2026-12-10,08:30,CPI
+2027-01-08,08:30,EMPLOYMENT_SITUATION
+2027-01-13,08:30,CPI
+2027-01-27,14:00,FOMC
+2027-02-05,08:30,EMPLOYMENT_SITUATION
+2027-02-11,08:30,CPI
+2027-03-05,08:30,EMPLOYMENT_SITUATION
+2027-03-10,08:30,CPI
+2027-03-17,14:00,FOMC
+2027-04-02,08:30,EMPLOYMENT_SITUATION
+2027-04-13,08:30,CPI
+2027-04-28,14:00,FOMC
+2027-05-07,08:30,EMPLOYMENT_SITUATION
+2027-05-12,08:30,CPI
+2027-06-04,08:30,EMPLOYMENT_SITUATION
+2027-06-09,14:00,FOMC
+2027-06-10,08:30,CPI
+2027-07-02,08:30,EMPLOYMENT_SITUATION
+2027-07-14,08:30,CPI
+2027-07-28,14:00,FOMC
+2027-08-06,08:30,EMPLOYMENT_SITUATION
+2027-08-11,08:30,CPI
+2027-09-03,08:30,EMPLOYMENT_SITUATION
+2027-09-14,08:30,CPI
+2027-09-15,14:00,FOMC
+2027-10-08,08:30,EMPLOYMENT_SITUATION
+2027-10-14,08:30,CPI
+2027-10-27,14:00,FOMC
+2027-11-05,08:30,EMPLOYMENT_SITUATION
+2027-11-10,08:30,CPI
+2027-12-03,08:30,EMPLOYMENT_SITUATION
+2027-12-08,14:00,FOMC
+2027-12-10,08:30,CPI
