@@ -28,7 +28,12 @@ EXCHANGE_TZ = ZoneInfo("America/New_York")
 DEFAULT_CALENDAR_FILE = Path("data/calendar/cme_equity_index_sessions.csv")
 EARLY_CLOSE = time(13, 0)
 # One-off closures that no rule produces. Add new ones here and regenerate the file.
-MANUAL_CLOSURES = {date(2025, 1, 9): "National Day of Mourning (President Carter)"}
+MANUAL_CLOSURES = {
+    # Found by comparing with Cboe's VIX history: no VIX value, NYSE closed, CME equity
+    # futures halted at 09:30 ET, so there was no RTH session.
+    date(2018, 12, 5): "National Day of Mourning (President George H. W. Bush)",
+    date(2025, 1, 9): "National Day of Mourning (President Carter)",
+}
 CALENDAR_HEADER = (
     "# CME equity-index RTH calendar (MNQ, MES, NQ, ES). Times are America/New_York.\n"
     "# status=closed: no RTH session. status=early_close: RTH ends at rth_close_et.\n"

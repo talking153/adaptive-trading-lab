@@ -6,6 +6,7 @@ data/raw/*
 !data/raw/.gitkeep
 data/futures/
 data/vendor/
+data/context/
 reports/*
 !reports/.gitkeep
 logs/
