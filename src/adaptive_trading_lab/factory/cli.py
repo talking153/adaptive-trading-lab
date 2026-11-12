@@ -52,6 +52,15 @@ def add_parser(commands: Any) -> None:
     depth.add_argument("--client-id", type=int, default=43)
     depth.add_argument("--output", type=Path, default=Path("reports/futures-history-depth.json"))
 
+    importer = actions.add_parser(
+        "futures-import", help="Import owner-downloaded Databento OHLCV-1m CSVs and lock the 6-month holdout")
+    importer.add_argument("--source-dir", type=Path, default=Path("data/vendor/databento"))
+    importer.add_argument("--cache", type=Path, default=Path("data/futures"))
+    importer.add_argument("--symbols", nargs="+", default=["NQ", "ES", "MNQ", "MES", "ZN"])
+    importer.add_argument("--holdout-months", type=int, default=6)
+    importer.add_argument("--output", type=Path, default=Path("reports/futures-import.json"))
+    common(importer)
+
     evaluate = actions.add_parser(
         "holdout-eval", help="ONE-SHOT, logged evaluation of a frozen subject on the locked holdout")
     common(evaluate)
@@ -79,6 +88,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
     with FactoryStore(args.database) as store:
+        if args.factory_action == "futures-import":
+            from .futures_setup import import_and_lock
+            report = import_and_lock(args.source_dir, args.cache, tuple(args.symbols), args.locks, store,
+                                     holdout_months=args.holdout_months)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+            return report
         if args.factory_action == "holdout-status":
             return {"locks": holdout_status(load_registry(args.locks), store)}
         if args.factory_action == "trials":

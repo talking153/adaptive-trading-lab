@@ -4,6 +4,8 @@ __pycache__/
 *.py[cod]
 data/raw/*
 !data/raw/.gitkeep
+data/futures/
+data/vendor/
 reports/*
 !reports/.gitkeep
 logs/

@@ -61,6 +61,11 @@ class ContractMonth:
         return f"{self.symbol}{MONTH_CODES[self.month]}{self.year % 10}"
 
     @property
+    def key(self) -> str:
+        """Unambiguous name with the full year: exchange codes repeat every decade (H6 = 2016 and 2026)."""
+        return f"{self.symbol}{MONTH_CODES[self.month]}{self.year}"
+
+    @property
     def ib_month(self) -> str:
         return f"{self.year}{self.month:02d}"
 
@@ -162,7 +167,7 @@ def build_continuous(frames: Mapping[ContractMonth, pd.DataFrame],
                 raise ValueError(f"{contract.code}: no common bar with the next contract before the roll")
             gaps.append(float(common["close_next"].iloc[-1] - common["close_front"].iloc[-1]))
         piece = frame.loc[keep].copy()
-        piece["contract"] = contract.code
+        piece["contract"] = contract.key
         pieces.append(piece)
         lower = upper
     # Contract i is shifted by every gap that follows it, so the newest contract is unadjusted.
@@ -185,12 +190,42 @@ def scale_proxy(frame: pd.DataFrame, source: FuturesRoot, target: FuturesRoot) -
 
     NQ and MNQ (and ES and MES) settle to the same index with the same tick
     size, so prices carry over unchanged; only the multiplier differs, and that
-    lives in the cost model, not in the bars. Volume is NOT comparable and is
-    dropped to NaN so no volume rule can silently use it.
+    lives in the cost model, not in the bars. Volume is the proxy's own and is
+    NOT comparable in level to the micro's: only relative volume (a ratio to its
+    own recent average) means anything across the splice. Every proxy bar is
+    flagged in ``proxy_source``.
     """
     if source.proxy_for != target.symbol or source.tick_size != target.tick_size:
         raise ValueError(f"{source.symbol} is not a price proxy for {target.symbol}")
     result = frame.copy()
-    result["volume"] = np.nan
     result["proxy_source"] = source.symbol
+    return result
+
+
+def splice_proxy(proxy: pd.DataFrame, native: pd.DataFrame, source: FuturesRoot,
+                 target: FuturesRoot) -> pd.DataFrame:
+    """Extend a micro contract's continuous series backwards with its full-size sibling.
+
+    The proxy supplies every session before the native series' first full
+    session. It is shifted by the close-to-close difference on the first
+    common bar at or after the splice, so the join has no artificial jump.
+    """
+    scaled = scale_proxy(proxy, source, target)
+    native = native.sort_values("timestamp").reset_index(drop=True)
+    sessions = session_dates(native["timestamp"])
+    first_full = sessions.drop_duplicates().iloc[1] if sessions.nunique() > 1 else sessions.iloc[0]
+    native_part = native.loc[sessions >= first_full].copy()
+    native_part["proxy_source"] = ""
+    common = native_part[["timestamp", "close"]].merge(scaled[["timestamp", "close"]], on="timestamp",
+                                                       suffixes=("_native", "_proxy"))
+    if common.empty:
+        raise ValueError("The proxy and the native series share no bar at the splice")
+    offset = float(common["close_native"].iloc[0] - common["close_proxy"].iloc[0])
+    proxy_part = scaled.loc[session_dates(scaled["timestamp"]) < first_full].copy()
+    for column in PRICE_COLUMNS:
+        proxy_part[column] = proxy_part[column] + offset
+    proxy_part["adjustment"] = proxy_part["adjustment"] + offset
+    result = pd.concat([proxy_part, native_part], ignore_index=True)
+    if (result[list(PRICE_COLUMNS)] <= 0).any().any():
+        raise ValueError("The splice produced a non-positive price")
     return result

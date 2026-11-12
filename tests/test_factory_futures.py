@@ -125,11 +125,11 @@ def test_continuous_series_is_back_adjusted_and_rolls_at_the_session_boundary() 
     frames, rolls = _two_contracts()
     series = build_continuous(frames, rolls)
     boundary = pd.Timestamp("2026-09-07T22:00:00Z")             # 18:00 EDT on Sept 7 opens the Sept 8 session
-    assert set(series.loc[series["timestamp"] < boundary, "contract"]) == {"MNQU6"}
-    assert set(series.loc[series["timestamp"] >= boundary, "contract"]) == {"MNQZ6"}
+    assert set(series.loc[series["timestamp"] < boundary, "contract"]) == {"MNQU2026"}
+    assert set(series.loc[series["timestamp"] >= boundary, "contract"]) == {"MNQZ2026"}
     assert series["timestamp"].is_unique and series["timestamp"].is_monotonic_increasing
     assert len(series) == len(frames[ContractMonth(2026, 9, "MNQ")])
-    old, new = series[series["contract"] == "MNQU6"], series[series["contract"] == "MNQZ6"]
+    old, new = series[series["contract"] == "MNQU2026"], series[series["contract"] == "MNQZ2026"]
     assert (old["adjustment"] == 150.0).all() and (new["adjustment"] == 0.0).all()
     assert (new["close"] == new["raw_close"]).all() and np.allclose(old["close"], old["raw_close"] + 150.0)
     # No artificial jump at the roll, and every point move inside a contract is untouched.
@@ -166,7 +166,7 @@ def test_full_size_contract_is_a_price_proxy_for_its_micro() -> None:
     frame = _contract_frame("2026-08-31T00:00:00Z", 48, 20_000.0, 2)
     proxy = scale_proxy(frame, NQ, MNQ)
     np.testing.assert_array_equal(proxy["close"], frame["close"])   # same index, same tick: prices unchanged
-    assert proxy["volume"].isna().all() and (proxy["proxy_source"] == "NQ").all()
+    assert (proxy["proxy_source"] == "NQ").all()                    # every proxy bar is flagged
     with pytest.raises(ValueError):
         scale_proxy(frame, NQ, MES)
     with pytest.raises(ValueError):
