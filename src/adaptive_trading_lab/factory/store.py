@@ -30,9 +30,15 @@ CREATE TABLE IF NOT EXISTS trial_cohorts(
     covered_raw INTEGER NOT NULL CHECK(covered_raw > 0),
     effective INTEGER NOT NULL CHECK(effective > 0 AND effective <= covered_raw),
     detail TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(dataset_id, cohort_id));
+CREATE TABLE IF NOT EXISTS incubation_entries(
+    strategy_id TEXT PRIMARY KEY, document TEXT NOT NULL, started_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS incubation_days(
+    strategy_id TEXT NOT NULL REFERENCES incubation_entries(strategy_id), day TEXT NOT NULL,
+    pnl REAL NOT NULL, low REAL NOT NULL, source TEXT NOT NULL CHECK(source IN ('paper', 'sim')),
+    recorded_at TEXT NOT NULL, PRIMARY KEY(strategy_id, day));
 """
 _TABLES = ("holdout_locks", "holdout_evaluations", "holdout_results", "holdout_access_log", "trial_events",
-           "trial_cohorts")
+           "trial_cohorts", "incubation_entries", "incubation_days")
 
 
 def utc_now() -> str:
