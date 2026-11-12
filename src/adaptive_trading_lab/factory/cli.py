@@ -52,6 +52,13 @@ def add_parser(commands: Any) -> None:
     depth.add_argument("--client-id", type=int, default=43)
     depth.add_argument("--output", type=Path, default=Path("reports/futures-history-depth.json"))
 
+    demo = actions.add_parser(
+        "demo-synthetic", help="Run the whole factory on generated data (plumbing check; no market data)")
+    demo.add_argument("--output-dir", type=Path, default=Path("reports/factory-synthetic-demo"))
+    demo.add_argument("--days", type=int, default=400)
+    demo.add_argument("--seed", type=int, default=0)
+    demo.add_argument("--no-edge", action="store_true", help="Generate pure noise instead of a planted edge")
+
     importer = actions.add_parser(
         "futures-import", help="Import owner-downloaded Databento OHLCV-1m CSVs and lock the 6-month holdout")
     importer.add_argument("--source-dir", type=Path, default=Path("data/vendor/databento"))
@@ -75,6 +82,15 @@ def add_parser(commands: Any) -> None:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
+    if args.factory_action == "demo-synthetic":
+        from .pipeline import synthetic_demo
+        report = synthetic_demo(args.output_dir, days=args.days, seed=args.seed,
+                                drift_after_or=0.0 if args.no_edge else 2.5)
+        return {"output_dir": str(args.output_dir), "funnel": report["funnel"],
+                "raw_trials": report["raw_trials"], "effective_trials": report["effective_trials"],
+                "pbo": report["pbo"], "selection": report["selection"], "portfolio": report["portfolio"],
+                "stopped_at": {row["name"]: row["first_failing_gate"] or row["stage_reached"]
+                               for row in report["candidates"]}}
     if args.factory_action == "futures-depth":
         from datetime import date
 
