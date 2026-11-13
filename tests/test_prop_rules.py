@@ -206,3 +206,18 @@ def test_own_account_scenario_has_no_rules_and_reports_intrabar_drawdown() -> No
     assert own["intrabar_drawdown_p95"] > 0 and 0 <= own["p_loss"] < 0.1
     doubled = own_account_economics(days, EconomicsConfig(attempts=300, contracts=2), horizon_days=120)
     assert doubled["expected_net"] == pytest.approx(2 * own["expected_net"])
+
+
+def test_contract_count_scales_prop_and_own_account_economics_alike() -> None:
+    """Regression: contracts only gated the prop size limit and never scaled its P&L."""
+    days = _strategy_days(60.0, 120.0)
+    one = prop_economics(INTRADAY, days, EconomicsConfig(attempts=200, funded_days=40, contracts=1))
+    two = prop_economics(INTRADAY, days, EconomicsConfig(attempts=200, funded_days=40, contracts=2))
+    # Same seed and days: doubling size doubles every daily move, so the target is reached sooner and
+    # the loss limits are hit more often. Neither result can equal the one-contract run.
+    assert two != one and two["median_days_to_pass"] < one["median_days_to_pass"]
+    from adaptive_trading_lab.prop_rules.economics import scale_path
+    scaled = scale_path(days, 3)
+    assert (scaled["pnl"] == 3 * days["pnl"].to_numpy()).all() and (scaled["trades"] == days["trades"].to_numpy()).all()
+    with pytest.raises(ValueError):
+        scale_path(days, 0)

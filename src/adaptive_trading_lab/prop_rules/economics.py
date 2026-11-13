@@ -30,17 +30,31 @@ class EconomicsConfig:
     contracts: int = 1
 
 
+def scale_path(days: pd.DataFrame, contracts: int) -> pd.DataFrame:
+    """A one-contract daily path at ``contracts`` contracts (PnL, lows and highs scale; trade counts do not)."""
+    if type(contracts) is not int or contracts < 1:
+        raise ValueError("contracts must be a positive integer")
+    scaled = days[list(DAY_COLUMNS)].reset_index(drop=True).astype({"pnl": float, "low": float, "high": float})
+    scaled[["pnl", "low", "high"]] *= contracts
+    return scaled
+
+
 def _months(days: int) -> int:
     return max(1, math.ceil(days / TRADING_DAYS_PER_MONTH))
 
 
 def prop_economics(ruleset: Ruleset, days: pd.DataFrame, config: EconomicsConfig | None = None) -> dict[str, Any]:
-    """P(pass), P(payout), expected fees, expected payouts and expected net for one evaluation attempt."""
+    """P(pass), P(payout), expected fees, expected payouts and expected net for one evaluation attempt.
+
+    ``days`` is the strategy's daily path for ONE contract; it is scaled to
+    ``config.contracts`` here, exactly as ``own_account_economics`` scales it,
+    so the two scenarios stay comparable.
+    """
     settings = config or EconomicsConfig()
     if len(days) < 20:
         raise ValueError("At least 20 trading days are needed to resample from")
     rng = np.random.default_rng(settings.seed)
-    source = days[list(DAY_COLUMNS)].reset_index(drop=True)
+    source = scale_path(days, settings.contracts)
     horizon = ruleset.evaluation.max_days + settings.funded_days
     passed = paid = 0
     fees, payouts, days_to_pass = [], [], []

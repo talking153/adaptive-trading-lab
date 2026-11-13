@@ -15,7 +15,7 @@ from typing import Any, Mapping
 import numpy as np
 import pandas as pd
 
-from ..prop_rules.economics import _months
+from ..prop_rules.economics import _months, scale_path
 from ..prop_rules.rules import Ruleset
 from ..prop_rules.simulator import DAY_COLUMNS, simulate_evaluation, simulate_funded
 
@@ -119,7 +119,8 @@ def portfolio_monte_carlo(ruleset: Ruleset, days: Mapping[str, pd.DataFrame], la
     if refusal:
         raise PermissionError(f"{ruleset.name} does not allow layout '{layout}': {refusal}")
     index = sorted(set().union(*(frame.index for frame in days.values())))
-    aligned = {name: days[name][list(DAY_COLUMNS)].reindex(index).fillna(0.0).reset_index(drop=True)
+    # Each path is for one contract; scale it to the size actually traded.
+    aligned = {name: scale_path(days[name][list(DAY_COLUMNS)].reindex(index).fillna(0.0), contracts_each)
                for name in names}
     if len(index) < 20:
         raise ValueError("At least 20 trading days are needed to resample from")
