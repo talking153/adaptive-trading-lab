@@ -112,3 +112,18 @@ def test_near_miss_mutations_target_the_single_failing_gate() -> None:
     assert near_miss_mutations(ORB, {**passing, "dsr": False}) == ()
     names = [variant.name for group in (costs, sample, regime, stability) for variant in group]
     assert len(set(names)) == len(names) and all(name.startswith("orb30>") for name in names)
+
+
+def test_rung_boundaries_fall_on_session_starts_so_no_trade_crosses_them(planted) -> None:
+    """Regression: rungs ended mid-session, so a trade opened inside a rung could close after it."""
+    sf, counter = planted
+    report = successive_halving(sf, intraday_catalog(), MNQ, counter, start=0, end=len(sf.frame),
+                                round_trip_points=1.12, max_trials=400)
+    sessions = sf.frame["session_date"].to_numpy()
+    for rung in report.rungs[:-1]:
+        boundary = int(rung["rows"])
+        assert sessions[boundary] != sessions[boundary - 1], rung
+    session = counter.session(sf.dataset_id, "t")
+    half = report.rungs[1]["rows"]
+    early = evaluate(sf, report.survivors[0].spec, MNQ, session, 0, int(half))
+    assert early.result.exit_index.max() < half

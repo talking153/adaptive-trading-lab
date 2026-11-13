@@ -51,6 +51,25 @@ def evaluate(sf: SessionFrame, spec: IntradaySpec, costs: BacktestConfig, sessio
     return Evaluation(spec, result, int(len(returns)), float(returns.sum()), score)
 
 
+def _session_start(sf: SessionFrame, row: int, start: int, end: int) -> int:
+    """Move a rung boundary back to the first bar of its session, so no trade runs past the rung.
+
+    If that would leave the rung empty, move it forward to the next session instead.
+    """
+    if row >= end:
+        return end
+    sessions = sf.frame["session_date"].to_numpy()
+    back = row
+    while back > start and sessions[back - 1] == sessions[row]:
+        back -= 1
+    if back > start:
+        return back
+    forward = row
+    while forward < end and sessions[forward] == sessions[row]:
+        forward += 1
+    return forward
+
+
 @dataclass(frozen=True, slots=True)
 class HalvingReport:
     survivors: tuple[Evaluation, ...]
@@ -81,7 +100,7 @@ def successive_halving(sf: SessionFrame, specs: Sequence[IntradaySpec], costs: B
     exhausted = False
     for rung in range(rungs):
         share = 1.0 / eta ** (rungs - 1 - rung)
-        rows = start + max(1, int((end - start) * share))
+        rows = _session_start(sf, start + max(1, int((end - start) * share)), start, end)
         # The sample requirement shrinks with the data: a fixed minimum on a small rung
         # would eliminate every once-a-day strategy regardless of its quality.
         rung_min_trades = max(5, math.ceil(min_trades * share))
