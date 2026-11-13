@@ -159,3 +159,22 @@ def test_walk_forward_uses_daily_states_by_default_and_can_use_the_legacy_model(
     np.testing.assert_array_equal(daily.oos_returns, legacy.oos_returns)   # only the labels differ
     with pytest.raises(ValueError, match="regime_model"):
         WalkForwardConfig(**base, regime_model="other")
+
+
+def test_market_state_follows_the_trading_session_when_the_frame_has_one() -> None:
+    """A 19:00 ET Globex bar belongs to the NEXT session; with session dates it takes that session's state."""
+    from intraday_helpers import CALENDAR
+    frame = _hourly(200)
+    with_sessions = pd.concat([frame, CALENDAR.annotate(frame["timestamp"]).reset_index(drop=True)], axis=1)
+    by_session, by_utc = daily_market_states(with_sessions), daily_market_states(frame)
+    assert (by_session.groupby(with_sessions["session_date"]).nunique() == 1).all()
+    local = frame["timestamp"].dt.tz_convert("America/New_York")
+    evening, morning = local.dt.hour == 19, local.dt.hour == 10
+    # Evening bar on calendar day d (session d+1) vs the 10:00 bar of calendar day d+1 (also session d+1).
+    next_day = (local.dt.normalize() + pd.Timedelta(days=1)).dt.date
+    morning_state = pd.Series(by_session[morning].to_numpy(), index=local[morning].dt.date.to_numpy())
+    pairs = [(state, morning_state.get(day)) for state, day in zip(by_session[evening], next_day[evening])
+             if day in morning_state.index and state != "unknown"]
+    assert len(pairs) > 100 and all(state == following for state, following in pairs)
+    # Keyed by UTC day instead, the evening bar would share calendar day d's state.
+    assert (by_utc != by_session).any()

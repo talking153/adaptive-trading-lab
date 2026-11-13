@@ -41,7 +41,12 @@ class MarketStateConfig:
 def daily_market_states(frame: pd.DataFrame, config: MarketStateConfig | None = None) -> pd.Series:
     """One label per bar: the state of the bar's day, known before that day began."""
     settings = config or MarketStateConfig()
-    day = (frame["timestamp"] - pd.Timedelta(settings.day_offset)).dt.floor("D")
+    if "session_date" in frame.columns:
+        # Futures: the trading session (18:00 ET boundary) is the day, so an evening
+        # Globex bar belongs to the next session, not to the UTC calendar day.
+        day = pd.to_datetime(frame["session_date"]).dt.tz_localize(None).dt.normalize()
+    else:
+        day = (frame["timestamp"] - pd.Timedelta(settings.day_offset)).dt.floor("D")
     close = frame["close"].astype(float).groupby(day).last()
     returns = np.log(close).diff()
     # shift(1): a day's label may use closes up to and including the previous day only.
