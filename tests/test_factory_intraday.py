@@ -244,3 +244,22 @@ def test_a_session_missing_its_closing_bar_is_still_flattened(store: FactoryStor
     result = simulate(inputs, spec.exits, BacktestConfig(fee_bps=0.0, slippage_bps=0.0))
     dates = sf.frame["session_date"].to_numpy()
     assert len(result.returns) > 10 and (dates[result.entry_index] == dates[result.exit_index]).all()
+
+
+@pytest.mark.parametrize("start", ["2026-02-23", "2026-10-19"], ids=["spring_forward", "fall_back"])
+def test_session_rules_hold_across_a_us_clock_change(start: str, tmp_path: Path) -> None:
+    from adaptive_trading_lab.factory.engine2 import simulate
+    with FactoryStore(tmp_path / "dst.sqlite3") as other:
+        sf = session_frame(other, session_bars(days=20, seed=4, start=start, drift_after_or=2.0))
+        for family in sorted(FAMILIES):
+            spec = _spec(family, exits=ExitSpec(stop_atr=3.0))
+            inputs = compile_intraday(sf, spec)
+            result = simulate(inputs, spec.exits, BacktestConfig(fee_bps=0.0, slippage_bps=0.0))
+            stamps = sf.frame["timestamp"].dt.tz_convert("America/New_York")
+            minutes = (stamps.dt.hour * 60 + stamps.dt.minute).to_numpy()
+            if len(result.returns):
+                assert (minutes[result.entry_index] >= 9 * 60 + 35).all(), family
+                assert (minutes[result.exit_index] <= 15 * 60 + 55).all(), family
+            if family == "opening_range_breakout":
+                assert (minutes[result.entry_index] >= 10 * 60 + 5).all() and len(result.returns) > 5
+    assert (minutes[np.flatnonzero(inputs.force_flat)] == 15 * 60 + 55).all()
