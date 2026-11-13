@@ -184,3 +184,14 @@ def test_catalog_effective_trials_counts_its_own_backtests(tmp_path: Path) -> No
         counts = [result["threshold"][level]["effective_trials"] for level in ("0.3", "0.5", "0.7")]
         assert counts == sorted(counts) and 1 <= counts[0] and counts[-1] <= 40
         assert 0.0 <= result["pbo"] <= 1.0 and sum(result["families"].values()) == 40
+
+
+def test_calibration_protocol_runs_end_to_end_without_market_data(tmp_path: Path) -> None:
+    """Smoke test of the fixed phase-2 protocol at tiny sizes (it had no test of its own)."""
+    from adaptive_trading_lab.factory.calibration_run import DRIFTS, run_calibration
+    with FactoryStore(tmp_path / "c.sqlite3") as store:
+        result = run_calibration(store, None, {}, repetitions=4, seed=1, pipeline_seeds=1)
+    assert len(result["planted_breakout_pipeline"]) == len(DRIFTS)
+    assert result["real_exhausted_data"]["known_strategies"] == []          # no real data was touched
+    assert {"power_table", "selection", "trial_budget", "summary"} <= set(result)
+    assert all(0.0 <= row["pass_rate"] <= 1.0 for row in result["power_table"])
