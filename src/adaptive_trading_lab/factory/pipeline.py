@@ -167,7 +167,7 @@ def run_factory_pipeline(sf: SessionFrame, specs: Sequence[IntradaySpec], costs:
 
 
 def synthetic_demo(directory: Path, *, days: int = 400, seed: int = 0, drift_after_or: float = 2.5,
-                   calendar_file: Path = DEFAULT_CALENDAR_FILE) -> dict[str, Any]:
+                   calendar_file: Path = DEFAULT_CALENDAR_FILE, start: str = "2026-01-05") -> dict[str, Any]:
     """Run everything on generated data and write the cards, Pine files and the dashboard page."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -186,9 +186,10 @@ def synthetic_demo(directory: Path, *, days: int = 400, seed: int = 0, drift_aft
         return prepare(research_view(bars, market, timeframe, registry, store), calendar)
 
     with FactoryStore(directory / "synthetic-demo.sqlite3") as store:
-        bars = synthetic_session_bars(days, seed, drift_after_or=drift_after_or)
+        bars = synthetic_session_bars(days, seed, start=start, drift_after_or=drift_after_or)
         sf = view(store, "SYNTH_A", bars)
-        sibling = view(store, "SYNTH_B", synthetic_session_bars(days, seed + 1, drift_after_or=drift_after_or))
+        sibling = view(store, "SYNTH_B", synthetic_session_bars(days, seed + 1, start=start,
+                                                                 drift_after_or=drift_after_or))
         fifteen = prepare(sf.data.derive(resample_bars(bars, "15min").drop(columns="bars"), timeframe="15m"), calendar)
         report = run_factory_pipeline(
             sf, intraday_catalog(), mnq, store, calendar, round_trip_points=1.12, max_search_trials=400,

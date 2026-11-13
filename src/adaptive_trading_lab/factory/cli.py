@@ -63,6 +63,7 @@ def add_parser(commands: Any) -> None:
     demo.add_argument("--days", type=int, default=400)
     demo.add_argument("--seed", type=int, default=0)
     demo.add_argument("--no-edge", action="store_true", help="Generate pure noise instead of a planted edge")
+    demo.add_argument("--start", default="2026-01-05", help="First synthetic session date")
 
     estimate = actions.add_parser(
         "databento-estimate", help="Ask Databento the price of the futures history order (free, no data)")
@@ -112,7 +113,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "next": f"uv run adaptive-lab factory databento-download --approve-usd {document['total_usd']:.2f}"}
     if args.factory_action == "demo-synthetic":
         from .pipeline import synthetic_demo
-        report = synthetic_demo(args.output_dir, days=args.days, seed=args.seed,
+        report = synthetic_demo(args.output_dir, days=args.days, seed=args.seed, start=args.start,
                                 drift_after_or=0.0 if args.no_edge else 2.5)
         return {"output_dir": str(args.output_dir), "funnel": report["funnel"],
                 "raw_trials": report["raw_trials"], "effective_trials": report["effective_trials"],
