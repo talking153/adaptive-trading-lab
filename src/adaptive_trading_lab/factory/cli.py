@@ -18,6 +18,11 @@ from .trials import TrialCounter, seed_legacy_trials
 ONE_SHOT_PHRASE = "spend-the-holdout"
 
 
+def databento_client_factory():  # replaced by tests with a mock transport
+    from .databento_client import DatabentoClient
+    return DatabentoClient()
+
+
 def add_parser(commands: Any) -> None:
     factory = commands.add_parser("factory", help="Strategy factory v3: holdout lock, trial counter (no trading)")
     actions = factory.add_subparsers(dest="factory_action", required=True)
@@ -59,6 +64,17 @@ def add_parser(commands: Any) -> None:
     demo.add_argument("--seed", type=int, default=0)
     demo.add_argument("--no-edge", action="store_true", help="Generate pure noise instead of a planted edge")
 
+    estimate = actions.add_parser(
+        "databento-estimate", help="Ask Databento the price of the futures history order (free, no data)")
+    estimate.add_argument("--symbols", nargs="+", default=None, help="Parent symbols, e.g. NQ.FUT ES.FUT ZN.FUT")
+    estimate.add_argument("--with-micros", action="store_true", help="Also order MNQ.FUT and MES.FUT")
+    estimate.add_argument("--start", default="2016-01-01")
+    estimate.add_argument("--end", default=None, help="Exclusive end date; default today (UTC)")
+
+    download = actions.add_parser(
+        "databento-download", help="Download the estimated order, only if --approve-usd covers its total")
+    download.add_argument("--approve-usd", type=float, required=True)
+
     importer = actions.add_parser(
         "futures-import", help="Import owner-downloaded Databento OHLCV-1m CSVs and lock the 6-month holdout")
     importer.add_argument("--source-dir", type=Path, default=Path("data/vendor/databento"))
@@ -82,6 +98,18 @@ def add_parser(commands: Any) -> None:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
+    if args.factory_action in ("databento-estimate", "databento-download"):
+        from . import databento_plan
+        client = databento_client_factory()
+        if args.factory_action == "databento-download":
+            return databento_plan.download_plan(client, args.approve_usd)
+        symbols = tuple(args.symbols or databento_plan.DEFAULT_SYMBOLS)
+        if args.with_micros:
+            symbols += tuple(s for s in databento_plan.OPTIONAL_SYMBOLS if s not in symbols)
+        document = databento_plan.estimate_plan(client, databento_plan.plan_requests(symbols, args.start, args.end))
+        return {key: document[key] for key in ("estimated_at", "total_usd", "by_symbol_usd")} | {
+            "pieces": len(document["pieces"]), "saved_to": str(databento_plan.DEFAULT_ESTIMATE_FILE),
+            "next": f"uv run adaptive-lab factory databento-download --approve-usd {document['total_usd']:.2f}"}
     if args.factory_action == "demo-synthetic":
         from .pipeline import synthetic_demo
         report = synthetic_demo(args.output_dir, days=args.days, seed=args.seed,

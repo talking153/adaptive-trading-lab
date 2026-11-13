@@ -120,8 +120,9 @@ class DatabentoClient:
             raise DownloadRefused(f"{destination} already exists; refusing to pay for the same data twice")
         self._audit("download_started", request=asdict(request), estimated_cost_usd=estimate.cost_usd,
                     approved_cost_usd=approved_cost_usd, destination=str(destination))
+        compression = {"compression": "zstd"} if destination.name.endswith(".zst") else {}
         payload = self._get("timeseries.get_range", {**request.parameters(), "encoding": "csv",
-                                                      "map_symbols": "true"})
+                                                      "map_symbols": "true", **compression})
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(payload)
         self._audit("download_finished", request_id=request.request_id, bytes=len(payload))
