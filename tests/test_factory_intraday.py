@@ -227,3 +227,20 @@ def test_catalog_covers_every_family_with_unique_strategies() -> None:
     assert len({spec.name for spec in catalog}) == len(catalog)
     identities = {repr(sorted(spec_identity(spec).items())) for spec in catalog}
     assert len(identities) == len(catalog)
+
+
+def test_a_session_missing_its_closing_bar_is_still_flattened(store: FactoryStore) -> None:
+    """Regression: with the 15:55 bar absent no bar was flagged, and a trade was held overnight."""
+    from adaptive_trading_lab.factory.engine2 import simulate
+    bars = session_bars(days=40, seed=3)
+    local = bars["timestamp"].dt.tz_convert("America/New_York")
+    bars = bars[~((local.dt.hour == 15) & (local.dt.minute == 55))].reset_index(drop=True)
+    sf = session_frame(store, bars)
+    spec = IntradaySpec("v", "session_vwap", (("band_atr", 1.0), ("reversion", 1.0)), ExitSpec(stop_atr=50.0))
+    inputs = compile_intraday(sf, spec)
+    flagged = sf.frame.loc[inputs.force_flat]
+    assert len(flagged) == sf.frame.loc[sf.frame["in_rth"], "session_date"].nunique()
+    assert (flagged["timestamp"].dt.tz_convert("America/New_York").dt.strftime("%H:%M") == "15:50").all()
+    result = simulate(inputs, spec.exits, BacktestConfig(fee_bps=0.0, slippage_bps=0.0))
+    dates = sf.frame["session_date"].to_numpy()
+    assert len(result.returns) > 10 and (dates[result.entry_index] == dates[result.exit_index]).all()

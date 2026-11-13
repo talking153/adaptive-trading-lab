@@ -321,7 +321,13 @@ def compile_intraday(sf: SessionFrame, spec: IntradaySpec, context: Context | No
     to_close = f["minutes_to_rth_close"].to_numpy()
     if spec.rth_only:
         allowed = f["in_rth"].to_numpy() & (to_close > spec.no_entry_last_minutes)
-        force_flat = f["in_rth"].to_numpy() & (to_close <= sf.bar_minutes)      # each session's last RTH bar
+        in_rth = f["in_rth"].to_numpy()
+        # The bar that ends at the close, or, when the data lacks it (a minute with no
+        # trade), the last RTH bar the session does have. Without the second case a
+        # data gap at the close would carry the position overnight.
+        next_in_same_rth = np.r_[in_rth[1:] & (f["session_date"].to_numpy()[1:] == f["session_date"].to_numpy()[:-1]),
+                                 False]
+        force_flat = in_rth & ((to_close <= sf.bar_minutes) | ~next_in_same_rth)
     else:
         allowed = np.ones(len(f), dtype=bool)
         force_flat = (f["session_date"] != f["session_date"].shift(-1)).to_numpy()
