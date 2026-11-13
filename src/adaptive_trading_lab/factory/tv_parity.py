@@ -7,7 +7,9 @@ every engine run is still counted as a trial there.
 """
 from __future__ import annotations
 
+import io
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -82,3 +84,89 @@ def python_trade_list(sf: SessionFrame, spec: IntradaySpec, costs: BacktestConfi
                          "entry_price": entry_price, "exit_time": stamps.iloc[exit_].to_numpy(),
                          "exit_price": exit_price, "exit_reason": [EXIT_NAMES[code] for code in result.exit_code],
                          "net_return": result.returns})
+
+
+# --------------------------------------------------------------------------- trade lists without bars
+TRADE_LIST_COLUMNS = ("trade", "side", "entry_local", "entry_price", "exit_local", "exit_price", "net_pnl")
+TIME_RULES = ("entry_in_rth", "entry_after_opening_range", "entry_not_in_last_minutes", "exit_in_rth",
+              "exit_in_entry_session")
+
+
+def read_trade_list(path: Path, chart_timezone: str) -> pd.DataFrame:
+    """A TradingView trade list in CSV, with wall-clock times in the chart's time zone.
+
+    Columns: trade, side (Long/Short), entry_local, entry_price, exit_local, exit_price, net_pnl.
+    ``chart_timezone`` names the zone the times were shown in; a local time that
+    is ambiguous or does not exist in that zone raises instead of being guessed.
+    """
+    with open(path, encoding="utf-8", newline="") as stream:
+        raw = pd.read_csv(io.StringIO("".join(line for line in stream if not line.startswith("#"))))
+    missing = [name for name in TRADE_LIST_COLUMNS if name not in raw.columns]
+    if missing:
+        raise ValueError(f"{Path(path).name}: missing columns {missing}")
+    ZoneInfo(chart_timezone)
+
+    def utc(column: str) -> pd.Series:
+        local = pd.to_datetime(raw[column], format="%Y-%m-%d %H:%M")
+        return local.dt.tz_localize(chart_timezone, ambiguous="raise", nonexistent="raise").dt.tz_convert("UTC")
+    side = raw["side"].astype(str).str.strip().str.lower().map({"long": 1, "short": -1})
+    if side.isna().any():
+        raise ValueError("side must be Long or Short")
+    return pd.DataFrame({"trade": raw["trade"].astype(int), "side": side.astype(int), "entry_time": utc("entry_local"),
+                         "entry_price": raw["entry_price"].astype(float), "exit_time": utc("exit_local"),
+                         "exit_price": raw["exit_price"].astype(float), "net_pnl": raw["net_pnl"].astype(float)})
+
+
+def trade_list_checks(trades: pd.DataFrame, calendar: SessionCalendar, *, or_minutes: int, bar_minutes: int,
+                      no_entry_last_minutes: int, point_value: float, tick_size: float, commission_per_side: float,
+                      contracts: int = 1, tolerance: float = 0.005) -> dict[str, list[int]]:
+    """Rules an exported opening-range-breakout script must obey, checkable from its trade list alone.
+
+    Times are bar-open times, as TradingView lists them. Returns {rule: [trade numbers that break it]};
+    an empty list means the rule held for every trade.
+    """
+    entry, exit_ = calendar.annotate(trades["entry_time"]), calendar.annotate(trades["exit_time"])
+    numbers = trades["trade"].to_numpy()
+
+    def broken(mask: pd.Series | np.ndarray) -> list[int]:
+        return [int(number) for number in numbers[np.asarray(mask, dtype=bool)]]
+    # The first bar after the range closes above or below it; the entry fills one bar later.
+    earliest_entry = or_minutes + bar_minutes
+    # A signal needs more than ``no_entry_last_minutes`` left; its fill is one bar later.
+    entry_left = entry["minutes_to_rth_close"].to_numpy()
+    sessions = entry["session_date"].to_numpy()
+    duplicate = pd.DataFrame({"session": sessions, "side": trades["side"].to_numpy()}).duplicated(keep=False)
+    previous_exit = trades["exit_time"].shift(1)
+    gross = trades["side"] * (trades["exit_price"] - trades["entry_price"]) * point_value * contracts
+    expected = gross - 2.0 * commission_per_side * contracts
+    on_grid = lambda prices: np.isclose(prices / tick_size, np.round(prices / tick_size))
+    return {
+        "entry_in_rth": broken(~entry["in_rth"]),
+        "entry_after_opening_range": broken(entry["in_rth"] & (entry["rth_minute"] < earliest_entry)),
+        "entry_not_in_last_minutes": broken(entry["in_rth"] & (entry_left <= no_entry_last_minutes - bar_minutes)),
+        "exit_in_rth": broken(~exit_["in_rth"]),
+        "exit_in_entry_session": broken(exit_["session_date"].to_numpy() != sessions),
+        "one_trade_per_direction_per_session": broken(duplicate),
+        "no_overlapping_positions": broken(trades["entry_time"] <= previous_exit),
+        "prices_on_tick_grid": broken(~(on_grid(trades["entry_price"]) & on_grid(trades["exit_price"]))),
+        "net_pnl_matches_point_value_and_commission": broken((expected - trades["net_pnl"]).abs() > tolerance),
+    }
+
+
+def chart_timezone_violations(path: Path, candidates: tuple[str, ...], calendar: SessionCalendar,
+                              **rules: float) -> dict[str, int | None]:
+    """How many trades break a TIME rule if the list's times are read in each candidate zone.
+
+    0 means the zone is consistent with the strategy's session rules; None means
+    some displayed time does not exist (or is ambiguous) in that zone.
+    """
+    result: dict[str, int | None] = {}
+    for zone in candidates:
+        try:
+            trades = read_trade_list(path, zone)
+        except Exception:  # noqa: BLE001 - a non-existent local time rules the zone out
+            result[zone] = None
+            continue
+        checks = trade_list_checks(trades, calendar, **rules)
+        result[zone] = len({number for rule in TIME_RULES for number in checks[rule]})
+    return result
