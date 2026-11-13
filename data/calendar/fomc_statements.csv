@@ -6,10 +6,11 @@
 #   https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm   (2021-2027; 2027 is tentative)
 # Dates are parsed from those pages. Statement TIMES are not printed on the calendar pages:
 #   scheduled meetings: 14:00 ET (standard practice for the whole period; not re-verified per meeting).
-#   2020-03-03 10:00 and 2020-03-15 17:00: from memory of the announcements; VERIFY.
-# Deliberately NOT included (no fixed-time statement, or time unknown):
+#   2020-03-03 10:00, 2020-03-15 17:00 and 2020-03-23 08:00: from the Fed press releases'
+#   "For release at" lines (monetary20200303a, monetary20200315a, monetary20200323b), checked 2026-11-13.
+# Deliberately NOT included (no market-moving timed statement, or time unknown):
 #   2019-10-04 unscheduled meeting; 2020-03-17/18 meeting (cancelled);
-#   notation votes 2020-03-19, 2020-03-23, 2020-03-31, 2020-08-27, 2025-08-22.
+#   notation votes 2020-03-19, 2020-03-31, 2020-08-27, 2025-08-22.
 # The official 2027 schedule lists 7 meetings (no October meeting) as of the page's 2026-10-28 update.
 date,time_et,event,note
 2016-01-27,14:00,FOMC,
@@ -45,8 +46,9 @@ date,time_et,event,note
 2019-10-30,14:00,FOMC,
 2019-12-11,14:00,FOMC,
 2020-01-29,14:00,FOMC,
-2020-03-03,10:00,FOMC,unscheduled; time from memory - verify
-2020-03-15,17:00,FOMC,unscheduled (Sunday); time from memory - verify
+2020-03-03,10:00,FOMC,unscheduled; press release time
+2020-03-15,17:00,FOMC,unscheduled (Sunday); press release time
+2020-03-23,08:00,FOMC,unscheduled announcement (notation vote); press release time
 2020-04-29,14:00,FOMC,
 2020-06-10,14:00,FOMC,
 2020-07-29,14:00,FOMC,

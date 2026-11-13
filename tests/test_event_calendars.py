@@ -54,9 +54,9 @@ def test_every_year_from_2016_through_this_year_and_next_has_entries(path: Path)
 
 def test_counts_per_year_and_the_documented_gaps() -> None:
     fomc, cpi, nfp = _per_year(FOMC), _per_year(CPI), _per_year(NFP)
-    # Eight scheduled meetings a year. 2020: March 17-18 was cancelled (7 scheduled) plus two
-    # unscheduled statements. The 2027 schedule lists seven.
-    assert {year: count for year, count in fomc.items() if count != 8} == {2020: 9, 2027: 7}
+    # Eight scheduled meetings a year. 2020: March 17-18 was cancelled (7 scheduled) plus three
+    # unscheduled announcements. The 2027 schedule lists seven.
+    assert {year: count for year, count in fomc.items() if count != 8} == {2020: 10, 2027: 7}
     # Twelve releases a year, except 2025, when the shutdown removed one of each.
     assert {year: count for year, count in cpi.items() if count != 12} == {2025: 11}
     assert {year: count for year, count in nfp.items() if count != 12} == {2025: 11}
@@ -74,6 +74,7 @@ def test_spot_checks_against_the_official_pages() -> None:
     for day in ("2017-02-01", "2017-11-01", "2018-08-01", "2019-05-01", "2023-02-01", "2023-11-01"):
         assert fomc[day]["time_et"] == "14:00"                       # meetings that spanned two months
     assert fomc["2020-03-03"]["time_et"] == "10:00" and fomc["2020-03-15"]["time_et"] == "17:00"
+    assert fomc["2020-03-23"]["time_et"] == "08:00"
     assert "2020-03-18" not in fomc and "2019-10-04" not in fomc and "2027-10-27" not in fomc
     cpi = {row["date"]: row for row in _rows(CPI)}
     nfp = {row["date"]: row for row in _rows(NFP)}
