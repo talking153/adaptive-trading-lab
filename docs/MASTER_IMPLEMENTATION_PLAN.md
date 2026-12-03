@@ -404,8 +404,8 @@ Model accessibility and paid runtime behavior were not verified without credenti
 **Substantially implemented before this session** (V2 researcher contract,
 recomputed intelligence diagnostics, controlled multi-generation loop with
 manual stop/resume, 1k/5k/10k benchmark, data-exposure audit, eight new
-dashboard views). The full request is `docs/CLAUDE_MILESTONE_REQUEST.md`;
-the handoff that preceded this session is `docs/CLAUDE_HANDOFF.md`. This
+dashboard views). The full request and
+the handoff that preceded this session were internal notes, not kept here. This
 session followed that handoff's section 7 priority order: reviewed the code
 and real evidence (not just the design docs), found and fixed two real
 defects, ran a small bounded real-data acceptance test, and browser-verified
@@ -621,15 +621,13 @@ performance regression).
 histogram/point-of-control indicator (documented trade-off in the code: a
 naive rolling-apply implementation risks becoming a new, unmeasured
 indicator-computation bottleneck — already the dominant measured cost per
-`docs/CLAUDE_HANDOFF.md`'s benchmark evidence — so `volume_spike` plus
+the earlier handoff's benchmark evidence — so `volume_spike` plus
 `vwap` stand in for "volume profile/spike detectors" instead); no raw
 `macd`/`macd_signal` indicator kinds separate from `macd_histogram` (a
 histogram zero-crossing already expresses the classic MACD/signal cross in
 one comparable series); `research_intelligence.py`'s family-combination tag
 mapping (`combos` in `aggregate_history`) was not extended for the new
 indicator kinds — purely descriptive analytics, not required by this task.
-`docs/GEMINI_HANDOFF.md` was not refreshed for this catalog expansion and is
-now stale on this point if it is still sent externally.
 
 ## Addendum — 2026-09-17: multi-agent V2 director (`multi_agent_director.py`)
 

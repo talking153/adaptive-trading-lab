@@ -280,3 +280,7 @@ repository. The dashboard shows whatever research state exists locally.
 - [docs/DATABENTO_STEP.md](docs/DATABENTO_STEP.md), [docs/IBAPI_SETUP.md](docs/IBAPI_SETUP.md): data source setup
 
 Some internal working notes in `docs/` are in Hebrew.
+
+## License
+
+Released under the [MIT License](LICENSE). Copyright (c) 2026 Tal Hasdai.

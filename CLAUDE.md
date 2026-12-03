@@ -3,7 +3,7 @@
 ## Start here
 
 - Respond to the owner in natural Hebrew. Keep progress updates short and distinguish verified results from plans.
-- Read `AGENTS.md`, then `docs/CLAUDE_HANDOFF.md`. The exact latest implementation request is preserved in `docs/CLAUDE_MILESTONE_REQUEST.md`.
+- Read `AGENTS.md`, then `docs/PROJECT_GOAL.md` and `docs/MASTER_IMPLEMENTATION_PLAN.md`.
 - Continue the existing implementation; do not scaffold a replacement or rebuild from the conversation.
 - First try `graphify query "<specific question>"` for code discovery. If unavailable or missing information, inspect only relevant source. Never read or scan `graphify-out/`.
 - Inspect the dirty worktree before editing. Many implemented modules are still untracked. Preserve them and all user changes.
