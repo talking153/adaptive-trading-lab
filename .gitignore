@@ -12,3 +12,4 @@ reports/*
 logs/
 state/
 .foreman/
+*.egg-info/
